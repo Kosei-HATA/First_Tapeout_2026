@@ -19,6 +19,11 @@ current chip's (r15 differs from r13 and r14 only inside the digital macro; outs
 by XOR), so the figure goes to r15's folder with r15's label, and panel (e) adds r12's values. The AFE alone's chopped
 transients (panel (c)'s open markers) exist for r12 only (runs/viz_r12/afe_zin.csv) and are left out there.
 
+11/29: "without the gmin" is taken exactly through the 50 Hz ELP run's own legs: when both legs lose the gmin's g, the
+electrodes' drops per volt of Vcm, D = Yp Zp - Yn Zn, lose g (Zp - Zn). Until then the balanced legs' mean |Y| scaled
+it, which r13's legs no longer share (at 50 Hz ELP 46.1, ELN 49.1 nS: the conductances 13.9 and 21.9 nS). Panel (e)
+also gives the same imbalance on ELN (not run): each leg moved by it as the ELP run's legs did, mirrored.
+
 Usage: [EEG_PEX_REV=r13] gf180/tools/venv310/bin/python gf180/tapeout/viz/cmrr_fig.py     (after gf180/tapeout/pex/cmrr.py)
 """
 import csv
@@ -134,8 +139,12 @@ def afe_alone():
 
 def leg_y(r):
     """the two legs' mean admittance (S) at the run's frequency"""
-    w = 2 * np.pi * r["fcm"]
-    return 0.5 * ((r["gp_ns"] + r["gn_ns"]) * 1e-9 + 1j * w * (r["cp_pf"] + r["cn_pf"]) * 1e-12)
+    return 0.5 * (y_leg(r, "p") + y_leg(r, "n"))
+
+
+def y_leg(r, side):
+    """one leg's admittance (S) at the run's frequency: side "p" (ELP) or "n" (ELN)"""
+    return r[f"g{side}_ns"] * 1e-9 + 2j * np.pi * r["fcm"] * r[f"c{side}_pf"] * 1e-12
 
 
 def main():
@@ -156,16 +165,25 @@ def main():
     y50r = y50 - sw["g_gmin_ns_leg"] * 1e-9                     # without ngspice's gmin on the switches' junctions
     conv50r = abs(y50r) * z50
     tag = "measured" if (50.0, BAL) in runs else "projected from 1 kHz"
-    r50i = runs.get((50.0, IMB))
-    if r50i is not None:                                       # the run itself, per 100 mV pk; without the gmin, scaled
-        uv50 = r50i["vdm_uv"] / r50i["vcm_mv"] * 100
-        db50, uv50r = r50i["cmrr_db"], uv50 * conv50r / conv50
+    r50i, r50b = runs.get((50.0, IMB)), runs.get((50.0, BAL))
+    eln = None
+    if r50i is not None:                                       # the run itself, per 100 mV pk
+        uv50, db50 = r50i["vdm_uv"] / r50i["vcm_mv"] * 100, r50i["cmrr_db"]
+        # without the gmin, exactly through the run's own legs (11/29; see the docstring)
+        g = sw["g_gmin_ns_leg"] * 1e-9
+        zp, zn = C.zleg(r50i["zp"], 50.0), C.zleg(r50i["zn"], 50.0)
+        dp = y_leg(r50i, "p") * zp - y_leg(r50i, "n") * zn
+        uv50r = uv50 * abs(dp - g * (zp - zn)) / abs(dp)
+        if r50b is not None:                                   # the same imbalance on ELN (not run): the legs mirrored
+            yn = y_leg(r50b, "n") + y_leg(r50i, "p") - y_leg(r50b, "p")
+            yp = y_leg(r50b, "p") + y_leg(r50i, "n") - y_leg(r50b, "n")
+            dn = yp * zn - yn * zp
+            eln = (100e3 * abs(dn), 100e3 * abs(dn + g * (zp - zn)))      # uV pk per 100 mV pk, without the gmin
     else:
         uv50, db50, uv50r = 100e3 * conv50, -20 * np.log10(conv50), 100e3 * conv50r
     db50r = 20 * np.log10(100e3 / uv50r)
     # the input common mode follows the body through a high-pass: its lead at 50 Hz gives the time constant, and
     # through Cin each leg then also carries a conductance, (high-frequency ratio) x Cin / tau
-    r50b = runs.get((50.0, BAL))
     tau_cm = 1 / (2 * np.pi * 50 * np.tan(np.radians(r50b["incm_phase"]))) if r50b else None
     g_cin = r1b["incm_ratio"] * CIN / tau_cm if tau_cm else None
     alone = afe_alone()
@@ -332,7 +350,7 @@ def main():
     ax.set_xlabel("|ΔZ|, the legs' impedances' difference at that frequency (kΩ)")
     ax.set_ylabel("CMRR at the electrodes (dB)")
     ax.legend(loc="lower left", fontsize=7.6)
-    ax.set_title(f"Through an imbalance: |Vdm / Vcm| = |Y| · |ΔZ|\n50 Hz, 51 kΩ || 47 nF: {db50:.1f} dB "
+    ax.set_title(f"Through an imbalance: |Vdm / Vcm| = |Y| · |ΔZ|\n50 Hz, 51 kΩ || 47 nF on ELP: {db50:.1f} dB "
                  f"({'run' if r50i else tag}); without the gmin {db50r:.1f} dB", loc="left")
 
     # (e) the numbers
@@ -367,8 +385,11 @@ def main():
     if alone:
         right.append(f"The AFE alone (chopped transient, extracted): {alone['pex'][1][1]:.1f} nS, "
                      f"{alone['pex'][1][2] / (2 * np.pi * 1e3) * 1e3:.1f} pF at 1 kHz; DC {1e3 / alone['pex'][0][1]:.1f} MΩ")
-    right.append(minus(f"50 Hz, 51 kΩ || 47 nF ({'run' if r50i else tag}): {db50:.1f} dB, {uv50:.0f} µV pk per 100 mV pk;"
+    right.append(minus(f"50 Hz, 51 kΩ || 47 nF on ELP ({'run' if r50i else tag}): {db50:.1f} dB, {uv50:.0f} µV pk per 100 mV pk;"
                        f" without the gmin {db50r:.1f} dB, {uv50r:.0f} µV pk"))
+    if eln:
+        right.append(minus(f"  on ELN instead (not run; the legs mirrored): {20 * np.log10(100e3 / eln[0]):.1f} dB, "
+                           f"{eln[0]:.0f} µV pk; without the gmin {20 * np.log10(100e3 / eln[1]):.1f} dB, {eln[1]:.0f} µV pk"))
     if REV != "r12":                                  # 11/28: the 12th assembly's runs (11/17-18), the same decks
         o = {(r["fcm"], r["zp"]): r for r in json.load(open(os.path.join(PEX, "runs", "cmrr_r12", "results.json"),
                                                             encoding="utf-8"))["runs"] if r["zn"] == BAL}
@@ -395,7 +416,10 @@ def main():
     print("wrote", path, "(interim)" if interim else "")
     print(f"legs at 1 kHz: {g_ref * 1e9:.2f} nS + {c_ref * 1e12:.2f} pF; 50 Hz |Y| {abs(y50) * 1e9:.2f} nS ({tag}); "
           f"51k||47n at 50 Hz {z50 / 1e3:.2f} kohm -> line {-20 * np.log10(conv50):.2f} dB; run {db50:.2f} dB, "
-          f"{uv50:.1f} uV pk per 100 mV; without the gmin |Y| {abs(y50r) * 1e9:.2f} nS, {db50r:.2f} dB, {uv50r:.1f} uV pk")
+          f"{uv50:.1f} uV pk per 100 mV; without the gmin {db50r:.2f} dB, {uv50r:.1f} uV pk (the mean leg |Y| "
+          f"{abs(y50r) * 1e9:.2f} nS)" + (f"; on ELN (legs mirrored) {20 * np.log10(100e3 / eln[0]):.2f} dB, {eln[0]:.1f} uV pk,"
+                                         f" without the gmin {20 * np.log10(100e3 / eln[1]):.2f} dB, {eln[1]:.1f} uV pk"
+                                         if eln else ""))
     if g_cin:
         print(f"input CM high-pass {tau_cm * 1e3:.2f} ms; through Cin {g_cin * 1e9:.2f} nS per leg")
 

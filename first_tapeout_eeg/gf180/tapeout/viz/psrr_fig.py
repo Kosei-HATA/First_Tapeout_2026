@@ -18,6 +18,7 @@ the chopper's harmonics 1-3, which fold them onto 1.25, 1.5 and 1.75 kHz), legs 
 
 Usage: gf180/tools/venv310/bin/python gf180/tapeout/viz/psrr_fig.py     (after gf180/tapeout/pex/psrr.py)
        EEG_PEX_REV=r13 ... psrr_fig.py: r13's runs (runs/psrr_r13/results.json) into figures/gf180/r13_20261119/viz
+       (11/29: r13's typical runs minus the baselines that cmrr.py's run_cmrr_r13.sh ran for the current chip's AFE)
 """
 import json
 import os
@@ -47,6 +48,11 @@ ADD5 = S.NOISE_NV * np.sqrt(1.05 ** 2 - 1)            # nVrms that adds 5 % to t
 XMAX = 1e6                                            # (d)'s right edge, nV/rtHz
 SEEDS = range(1, 9)                                   # (e): the Monte Carlo dies and the MOS corners run_psrr_mc.sh runs
 CORNERS = ("ss", "ff", "sf", "fs")
+# the note's check, the typical runs fitted alone against minus the baseline: r12's on 11/18-19; r13's on 11/29, once
+# cmrr.py's 26 ms baselines of that afe_top (run_cmrr_r13.sh) had finished (until then every r13 run was fitted alone)
+FIT_CHECK = {"r12": dict(agree="1e−5", floor="139 against 143 dB", split="±3 pF"),
+             "r13": dict(agree="1e−5 with legs of 100 Ω (1e−3 with 51 kΩ || 47 nF)", floor="139.6 against 139.9 dB",
+                         split="±0.4 pF and ±0.9 nS")}
 
 
 def minus(s):
@@ -112,13 +118,14 @@ def main():
             if r["supply"] == "AVDD" and r["zp"] == BAL and r["zn"] == BAL
             and (r["seed"] is not None or r["corner"] != "typical")}
     nstat = len(SEEDS) + len(CORNERS)
-    if S.REV == "r13":     # r13's plan (runs/psrr_r13/run_psrr_r13.sh): AVDD only (afe_top changed; DVDD as r12), no baselines
-        interim = len(keys) < 2 or len(stat) < nstat
+    if S.REV == "r13":     # r13's plan (runs/psrr_r13/run_psrr_r13.sh): AVDD only (afe_top changed; DVDD as r12); the
+        interim = len(keys) < 2 or len(stat) < nstat     # typical runs' baselines came with cmrr.py's runs (11/29)
     else:
         interim = len(keys) < 4 or not all(runs[k]["base"] for k in keys) or len(stat) < nstat
     r0 = runs[keys[0]]
     tones = r0["tones"]
-    based = all(runs[k]["base"] for k in keys)          # r13: no baselines were run, every run is fitted alone
+    based = all(runs[k]["base"] for k in keys)          # r13: fitted alone until 11/29 (no baselines yet)
+    chk = FIT_CHECK[S.REV if based else "r12"]          # without its own baselines, a chip quotes r12's check
 
     fig = V.figure(12.8, 15.4, "Supply rejection: ripple on the AVDD and DVDD regulators" + (" (interim)" if interim else ""),
                    f"Ripple tones of {r0['rip_mv']:g} mV pk each at one regulator's output (1 kHz, and next to the "
@@ -134,13 +141,13 @@ def main():
                        "chopper's harmonics too). In band: the CIC (sinc³, zeros every 1 kHz) passes only what the "
                        "output chopper leaves there; the boxcars (zeros every 16 kHz) take out the tones' direct "
                        "components next to a chopper harmonic as the CIC does. "
-                       + ("(e)'s dies and corners have no baselines and are fitted alone (polynomial 4): on the typical "
-                          "run" if based else "No run of this chip has a baseline; all are fitted alone (polynomial 4): "
-                          "on r12's typical run") +
-                       " the folded tones agree with the "
-                       "baseline fit to 1e−5, while the 1 kHz and 257.5 kHz tones sit near the method's floor (139 against "
-                       "143 dB) and the legs' admittances keep only their mean (the split between P and N takes ±3 pF of "
-                       "the start-up's drift). (c) carries the 1 kHz tone into 0.5–100 Hz: "
+                       + (("(e)'s dies and corners have no baselines and are fitted alone (polynomial 4): on the typical "
+                           + ("runs" if S.REV == "r13" else "run")) if based else
+                          "No run of this chip has a baseline; all are fitted alone (polynomial 4): on r12's typical run") +
+                       f" the folded tones agree with the baseline fit to {chk['agree']}, while the 1 kHz and 257.5 kHz "
+                       f"tones sit near the method's floor ({chk['floor']}) and the legs' admittances keep only their mean "
+                       f"(the split between P and N takes {chk['split']} of the start-up's drift). (c) carries the 1 kHz "
+                       "tone into 0.5–100 Hz: "
                        "each leg's admittance to the supply at 1 kHz (conductance and capacitance; for AVDD without the "
                        f"{sw['g_gmin_ns_leg']:.2f} nS per leg that ngspice's default gmin puts across the input switches' "
                        "PMOS wells, not in silicon) through the legs' own impedances, plus the balanced run's own "

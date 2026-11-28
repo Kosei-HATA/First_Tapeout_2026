@@ -62,7 +62,11 @@ alone): next to 128 kHz typical 68.7 dB, ff 67.7, ss 69.3, ELP 51 kohm || 47 nF 
 next to 384 kHz typical 77.5 dB; the conversion between the choppers 0.169 V/V (ff 0.189, ss 0.156; r12 1.10), as
 expected from the remaining 256 fF of difference plus diagnostics B / D's 0.058 V/V. The noise allowed next to 128 and
 384 kHz together with the odd harmonics above 3: ff 264 nV/rtHz (r12 41); in band (51 kohm || 47 nF) unchanged,
-62.4 dB at 50 Hz, 232 nV/rtHz.
+62.4 dB at 50 Hz, 232 nV/rtHz. 11/29: the two typical runs minus the baselines cmrr.py's run_cmrr_r13.sh ran for the
+current chip's AFE, and r13's own gain (cmrr.gain(): 297.40; 11/19 had r12's 297.47, +0.026 % on every run): at one
+gain the folded tones agree with the fits alone to 1e-5 (legs of 100 ohm) and 1e-3 (51 kohm || 47 nF); the tones near
+the method's floor move (1 kHz balanced 139.6 to 139.9 dB) and the legs' P/N split loses +-0.4 pF, +-0.9 nS of drift,
+so in band (51 kohm || 47 nF) 62.5 dB at 50 Hz, 234 nV/rtHz.
 
 Usage: gf180/tools/venv310/bin/python gf180/tapeout/pex/psrr.py      (every ripple run of r12; runs/psrr_r12/results.json)
        EEG_PEX_REV=r13 gf180/tools/venv310/bin/python gf180/tapeout/pex/psrr.py     (the runs tagged _chip_r13; runs/psrr_r13)

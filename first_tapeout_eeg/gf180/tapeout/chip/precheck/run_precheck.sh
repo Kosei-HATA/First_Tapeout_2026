@@ -10,16 +10,20 @@
 #
 # usage: gf180/tapeout/chip/precheck/run_precheck.sh [GDS] [run tag]
 #        GDS defaults to gf180/tapeout/layout/runs/chip_top/chip_top_fill.gds (chip_lay.py --fill)
-#        PRECHECK_IMAGE=<image> runs another precheck image (the earlier one is below)
+#        PRECHECK_IMAGE=<image> runs another precheck image (the earlier ones are below)
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 TAPEOUT=$(cd "$HERE/../.." && pwd)
 GDS=${1:-$TAPEOUT/layout/runs/chip_top/chip_top_fill.gds}
 TAG=${2:-pre_$(date +%Y%m%d_%H%M)}
-# ghcr.io/wafer-space/gf180mcu-precheck, built 2026-10-20 (revision 9b4e7dab, PDK 792ef670).
+# ghcr.io/wafer-space/gf180mcu-precheck v1.8.1, released 2026-11-26 (revision 493be696, PDK 2fdf40d5,
+# KLayout 0.30.13; the index digest on the registry on 11/27), used since pre_20261127_r15 (11/29: made
+# the default; until then the r15 runs set PRECHECK_IMAGE, layout/runs/chip_top_r15/run_precheck_r15.sh).
+# Up to pre_20261124_r14: @sha256:104d9ccbc0d3e4bbffba6201b7f68cd8f64d064b5b9072b64a3a4c926d46339f
+# (built 2026-10-20, revision 9b4e7dab, PDK 792ef670)
 # Up to pre_20261026 (without --cob): @sha256:e24fd3963dae3b0bad09d82178b34cab1a17f21b5fbed7111dceab07a70f5ca6
 # (built 2026-07-22, revision 8d58ff75, PDK d658698b)
-IMAGE=${PRECHECK_IMAGE:-ghcr.io/wafer-space/gf180mcu-precheck@sha256:104d9ccbc0d3e4bbffba6201b7f68cd8f64d064b5b9072b64a3a4c926d46339f}
+IMAGE=${PRECHECK_IMAGE:-ghcr.io/wafer-space/gf180mcu-precheck@sha256:a375c181703277c25235273b73ab74a3d162d1cc84d097c282aeef21d65015fe}
 DIR=$TAPEOUT/layout/runs/precheck
 RUN=$DIR/runs/$TAG
 

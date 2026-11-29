@@ -6,7 +6,8 @@
    every file goes into the manifest (path, size, sha256);
 2. only if every source file still has its recorded hash, remove the item and leave a symlink to the copy.
 
-Run from a Terminal panel tab (processes started from Bash get EPERM on the drive).
+Run from a Terminal panel tab (processes started from Bash got EPERM on mukiebi; mukigani, the drive
+since 11/27, works from Bash too, 11/29).
 usage: python3 move_runs.py MANIFEST LIST   (LIST: one repo-relative path per line, # comments)
 """
 import fcntl

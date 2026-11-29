@@ -1,3 +1,4 @@
 # eqy's work directories and run logs (run_eqy_r15.sh, mutate_eqy_r15.py); the record is results_r15m13.txt
-/work_*/
+# work_* with no trailing slash: since 11/29 they are symlinks to the archive SSD (gf180/tools/archive, LIST_20261129.txt)
+/work_*
 /*.out

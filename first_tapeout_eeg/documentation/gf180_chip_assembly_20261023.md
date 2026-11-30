@@ -521,6 +521,11 @@ AFE の AVSS の電流（AFE_IBIAS 3 で 21.5 mA、モンテカルロで 21.6 ±
   - wafer.space の precheck と、こちらの全 DRC（テンプレートの設定）は、どちらも CUP を除いている。
   - 直すと PDK のパッドを書き換えたものになり、ボンディング、ESD、機械的な強さが確かめられていない形になる（報告書も未承認としている）。
   - CUP を当てるべきかは、必要なら wafer.space に聞く。
+  - 11/30、今のチップ（r15、`chip_top_fill.gds`、precheck pre_20261128_r15b と同じ sha256 816484ef）に CUP の規則だけを当てた（`gf180/tapeout/chip/precheck/cup_check.py`、記録は `layout/runs/chip_top_r15/cup_20261130.log`）。
+    - CUP.3 は KLayout の報告で 1,914 件（セルごと）、チップの上の置き場所に直して 6,264 か所。全てが 72 個の Bondpad_5LM の中にあり、外は 0。Metal2、Metal3、Metal4 の各層に、0.3 µm のスロット 28 本と 0.96 µm の隙間 1 本（72 × 3 × 29）。CUP.2 は 0。
+    - パッドの開口の下にあるのはパッド自身の Metal2〜Metal5 だけで、COMP、Poly2、Nwell、Metal1、ダミーの COMP と Poly2 はない。設計マニュアルの 9.3 節の CUP の規則は、パッドの下に回路を置く場合（ボールボンディングかバンプ）のもの。回路のないパッドの 9.2 節には、パッドの下の金属のスロットの規則はない。
+    - チップの Bondpad_5LM は、テンプレートの PDK（10/20）とも precheck v1.8.1 のイメージの PDK とも XOR 0。PDK の側でもパッドは変わっていない。
+    - CUP を除く設定は、テンプレートの `librelane/config.yaml`（「disable CUP for now」）と precheck v1.8.1 の設定（`resolved.json` の `KLAYOUT_DRC_DEFINES`）と同じ。こちらの設定の誤りではない。
 - **こちらの解析への影響**：
   - Magic の結合容量の二重計上は、抵抗網を出す抽出（extresist）のときだけ起きる。こちらの抽出（`pex.py`、Magic 8.3 revision 677）は容量だけなので当たらない。
   - 新旧の Magic で側壁のオフセットの丸めが違い、結合容量が 1 % ほど変わる。これは小さい。

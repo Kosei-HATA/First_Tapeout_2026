@@ -3,7 +3,9 @@
 # command in it exits 0 (a failed compile included) and its log has PASS and no FAIL or ERROR.
 #   spec        gf180/tapeout/rtl/spec: fsm_spec.py check, selftest, fresh; regmap.py check, selftest, fresh;
 #               wave.py selftest, fresh (the generated diagrams, tables and timing diagrams equal what the sources
-#               give; the timing diagrams agree with the tables, audit round 15)
+#               give; the timing diagrams agree with the tables, audit round 15); final_spec.py fresh, selftest
+#               (11/30: documentation/gf180_digital_final_spec_r15_20261130.md, the final spec in one volume, equals
+#               the sources, the final netlists and the core netlist)
 #   codes       the CT loop model's code streams (tb/gen_codes.py)
 #   tb_seq      the sequencer on random events, replayed through fsm_spec.seq_tick (every cell of the table; the
 #               timer modelled independently: every load, decrement and restart), and tb_seq_exh: every state
@@ -108,7 +110,7 @@ run() {   # name, time limit [s], the closing lines, command
 # spec: every checker and self-test must exit 0 (PASS is printed only then)
 spec() { (cd spec && $PY fsm_spec.py check && $PY fsm_spec.py selftest && $PY regmap.py check &&
           $PY regmap.py selftest && $PY wave.py selftest && $PY fsm_spec.py fresh && $PY regmap.py fresh &&
-          $PY wave.py fresh) &&
+          $PY wave.py fresh && $PY final_spec.py fresh && $PY final_spec.py selftest) &&
         echo "PASS: spec checks, self-tests, generated files up to date"; }
 codes() { $PY tb/gen_codes.py && echo "PASS: code streams"; }
 seq_t() { comp build/tb_seq.vvp eeg_seq.sv tb/tb_seq.sv &&

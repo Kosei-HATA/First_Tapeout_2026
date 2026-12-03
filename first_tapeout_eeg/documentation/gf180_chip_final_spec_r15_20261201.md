@@ -48,7 +48,7 @@
 | `documentation/gf180_input_output_20261112.md` | 記録：表の行の出典 | 2876287e |
 | `documentation/gf180_quantizer_20261022.md` | 記録：表の行の出典 | 3dbdba7b |
 | `documentation/gf180_realistic_eval_20261028.md` | 記録：表の行の出典 | dd463875 |
-| `documentation/gf180_tapeout_tracker.md` | 記録：表の行の出典 | 6496b28c |
+| `documentation/gf180_tapeout_tracker.md` | 記録：表の行の出典 | 5b3ebc62 |
 | `documentation/gf180_test_decap_20261022.md` | 記録：表の行の出典 | 66d88005 |
 | `documentation/gf180_verification_coverage_20261029.md` | 記録：表の行の出典 | 0603158c |
 | `gf180/tapeout/afe/make_afe_netlist.py` | 記録：表の行の出典 | 0ff25cf5 |

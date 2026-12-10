@@ -163,7 +163,7 @@
 |---|---|---|
 | [`gf180_chip_assembly_20261023.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_chip_assembly_20261023.md) | GF180 チップの組み立て（E6／E7、2026-10-23） | チップの組み立ての記録。回ごとの変更、DRC／LVS、precheck、XOR |
 | [`gf180_digital_verification_20261024.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_digital_verification_20261024.md) | デジタルブロックの検証（C2）とマクロの STA（C3）（2026-10-24） | デジタルの検証の記録。試験、ゲートレベル、チップの STA、変異の試験（第 9 節が 15 回目） |
-| [`gf180_fgs_audit_20261210.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_fgs_audit_20261210.md) | GF180 EEG：外部の提出候補 FGS と統合仕様書 v1.1 の監査（2026-12-10） | 外部の提出候補 FGS と統合仕様書 v1.1 の監査（12/10）。r15 との差、パッドの変更、当方の検査の結果、判定 |
+| [`gf180_fgs_audit_20261210.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_fgs_audit_20261210.md) | GF180 EEG：外部の提出候補 FGS と統合仕様書 v1.1 の監査（2026-12-10） | 外部の提出候補 FGS と統合仕様書 v1.1 の監査（12/10）。r15 との差、パッドの変更とその電気的な影響、主催者の公開の要件、当方の検査の結果、判定 |
 | [`gf180_input_output_20261112.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_input_output_20261112.md) | GF180 EEG チップ：電極の入力と DATA の対応（2026-11-12） | 電極の入力と DATA の対応（傾き、周波数、例の表）。12 回目の値 |
 | [`gf180_layout_flow_20261023.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_layout_flow_20261023.md) | レイアウトの進め方（2026-10-23） | レイアウトの進め方（道具、PDK の版、確かめた規則、生成器） |
 | [`gf180_pex_20261023.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_pex_20261023.md) | 重要ブロックの PEX 確認（D6、2026-10-23） | 重要ブロックの PEX の確認の記録（寄生、配線抵抗、道具と流れ） |
@@ -327,7 +327,7 @@
 | [`chip/precheck/magic_check.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/precheck/magic_check.py) | precheck と同じ Magic DRC の単独の実行 |
 | [`chip/precheck/magic_drc.tcl`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/precheck/magic_drc.tcl) | その Magic の台本 |
 | [`chip/precheck/cup_check.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/precheck/cup_check.py) | CUP（パッドの下の回路の規則）の確認 |
-| [`chip/audit_fgs/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs) | 外部の提出候補 FGS（12/10）の監査の台本（r15 とのセルごとの突き合わせ、パッドの寸法、当方の検査に通す準備、パッドのセルの網と抽出したネットリストの同一性の確認、マクロとパッドの間の網、図） |
+| [`chip/audit_fgs/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs) | 外部の提出候補 FGS（12/10）の監査の台本（r15 とのセルごとの突き合わせ、パッドの寸法、当方の検査に通す準備、パッドのセルの網と抽出したネットリストの同一性の確認、マクロとパッドの間の網、ボンドパッドの抵抗・電流密度・容量、図） |
 <!-- END GENERATED chipdata -->
 
 ## 6. 検証と評価の台本

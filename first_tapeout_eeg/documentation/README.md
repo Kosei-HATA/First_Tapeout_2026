@@ -163,7 +163,7 @@
 |---|---|---|
 | [`gf180_chip_assembly_20261023.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_chip_assembly_20261023.md) | GF180 チップの組み立て（E6／E7、2026-10-23） | チップの組み立ての記録。回ごとの変更、DRC／LVS、precheck、XOR |
 | [`gf180_digital_verification_20261024.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_digital_verification_20261024.md) | デジタルブロックの検証（C2）とマクロの STA（C3）（2026-10-24） | デジタルの検証の記録。試験、ゲートレベル、チップの STA、変異の試験（第 9 節が 15 回目） |
-| [`gf180_fgs_audit_20261210.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_fgs_audit_20261210.md) | GF180 EEG：外部の提出候補 FGS と統合仕様書 v1.1 の監査（2026-12-10） | 外部の提出候補 FGS と統合仕様書 v1.1 の監査（12/10）。r15 との差、パッドの変更とその電気的な影響、主催者の公開の要件、当方の検査の結果、追加の分析（全層の XOR、既定の基板との照合、電気的な規則、電源の配線の電流密度、入力の側のパッド、ボンドパッドの積層の比較、既定の基板でのワイヤ、層の密度、ラッチアップの規則（タップまでの距離、パッドに直結する拡散。B3））、判定 |
+| [`gf180_fgs_audit_20261210.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_fgs_audit_20261210.md) | GF180 EEG：外部の提出候補 FGS と統合仕様書 v1.1 の監査（2026-12-10） | 外部の提出候補 FGS と統合仕様書 v1.1 の監査（12/10）。r15 との差、パッドの変更とその電気的な影響、主催者の公開の要件、当方の検査の結果、追加の分析（全層の XOR、既定の基板との照合、電気的な規則、電源の配線の電流密度、入力の側のパッド、ボンドパッドの積層の比較、既定の基板でのワイヤ、層の密度、ラッチアップの規則（タップまでの距離、パッドに直結する拡散。B3）、規則書の全ての行と検査の突き合わせ、検査に入っていない規則の実測、ESD の放電経路の構成（B4）、押し込んだ電流の分担）、判定 |
 | [`gf180_input_output_20261112.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_input_output_20261112.md) | GF180 EEG チップ：電極の入力と DATA の対応（2026-11-12） | 電極の入力と DATA の対応（傾き、周波数、例の表）。12 回目の値 |
 | [`gf180_layout_flow_20261023.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_layout_flow_20261023.md) | レイアウトの進め方（2026-10-23） | レイアウトの進め方（道具、PDK の版、確かめた規則、生成器） |
 | [`gf180_pex_20261023.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_pex_20261023.md) | 重要ブロックの PEX 確認（D6、2026-10-23） | 重要ブロックの PEX の確認の記録（寄生、配線抵抗、道具と流れ） |
@@ -327,7 +327,7 @@
 | [`chip/precheck/magic_check.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/precheck/magic_check.py) | precheck と同じ Magic DRC の単独の実行 |
 | [`chip/precheck/magic_drc.tcl`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/precheck/magic_drc.tcl) | その Magic の台本 |
 | [`chip/precheck/cup_check.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/precheck/cup_check.py) | CUP（パッドの下の回路の規則）の確認 |
-| [`chip/audit_fgs/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs) | 外部の提出候補 FGS（12/10）の監査の台本（r15 とのセルごとの突き合わせ、パッドの寸法、当方の検査に通す準備、パッドのセルの網と抽出したネットリストの同一性の確認、マクロとパッドの間の網、ボンドパッドの抵抗・電流密度・容量、全層の平坦な XOR、GDS の記録の点検、テンプレートと既定の基板との照合、抽出したネットリストの電気的な規則、電源の配線の電流密度、入力の側のパッド、開口の下の層と 3 種のパッドの積層、既定の基板でのワイヤ、層の密度の余裕、タップまでの距離、パッドに直結する拡散、図） |
+| [`chip/audit_fgs/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs) | 外部の提出候補 FGS（12/10）の監査の台本（r15 とのセルごとの突き合わせ、パッドの寸法、当方の検査に通す準備、パッドのセルの網と抽出したネットリストの同一性の確認、マクロとパッドの間の網、ボンドパッドの抵抗・電流密度・容量、全層の平坦な XOR、GDS の記録の点検、テンプレートと既定の基板との照合、抽出したネットリストの電気的な規則、電源の配線の電流密度、入力の側のパッド、開口の下の層と 3 種のパッドの積層、既定の基板でのワイヤ、層の密度の余裕、タップまでの距離、パッドに直結する拡散、規則書の行と検査の突き合わせ、検査に入っていない規則の実測、抵抗の上の金属、ESD の放電経路、押し込んだ電流の分担、図） |
 <!-- END GENERATED chipdata -->
 
 ## 6. 検証と評価の台本
@@ -448,7 +448,7 @@
 <!-- BEGIN GENERATED figures -->
 | 場所 | 中身 |
 |---|---|
-| [`figures/gf180/fgs_20261210/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/documentation/figures/gf180/fgs_20261210) | 外部の提出候補 FGS の監査（12/10）：r15 との差、変えたパッドと規則、パッドの電気的な影響、追加の分析（全層の XOR、電流密度、ワイヤ、密度、タップまでの距離） |
+| [`figures/gf180/fgs_20261210/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/documentation/figures/gf180/fgs_20261210) | 外部の提出候補 FGS の監査（12/10）：r15 との差、変えたパッドと規則、パッドの電気的な影響、追加の分析（全層の XOR、電流密度、ワイヤ、密度、タップまでの距離、規則書と検査の突き合わせ、ESD の経路と電流の分担） |
 | [`figures/gf180/r15_20261128/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/documentation/figures/gf180/r15_20261128) | 15 回目：図 44（CMRR、13 回目の AFE）、59〜62（マクロの波形、通し、ホストの模型） |
 | [`figures/gf180/r14_20261124/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/documentation/figures/gf180/r14_20261124) | 14 回目：図 53〜58（マクロ、XOR、チップの STA、トランジスタの確かめ、デジタル側の雑音） |
 | [`figures/gf180/r13_20261119/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/documentation/figures/gf180/r13_20261119) | 13 回目：図 46（PSRR）、48〜52（クロックの線、APPLY_NR、VER-07） |

@@ -161,6 +161,7 @@ DOCS = {
     "gf180_input_output_20261112.md": ("B", "電極の入力と DATA の対応（傾き、周波数、例の表）。12 回目の値"),
     "gf180_pex_20261023.md": ("B", "重要ブロックの PEX の確認の記録（寄生、配線抵抗、道具と流れ）"),
     "gf180_layout_flow_20261023.md": ("B", "レイアウトの進め方（道具、PDK の版、確かめた規則、生成器）"),
+    "gf180_fgs_audit_20261210.md": ("B", "外部の提出候補 FGS と統合仕様書 v1.1 の監査（12/10）。r15 との差、パッドの変更、当方の検査の結果、判定"),
     "gf180_verification_plan_20261021.md": ("C", "検証の進め方（L1〜L4 の段階）"),
     "gf180_gate1_20261023.md": ("C", "判断ゲート 1 の判断材料（利得配分、面積、DWA、電極オフセットの仕様）"),
     "gf180_area_estimate_20261021.md": ("C", "面積の見積もり（判断ゲート 1）"),
@@ -393,6 +394,7 @@ CHIPDATA = [
     (T + "chip/precheck/magic_check.py", "precheck と同じ Magic DRC の単独の実行"),
     (T + "chip/precheck/magic_drc.tcl", "その Magic の台本"),
     (T + "chip/precheck/cup_check.py", "CUP（パッドの下の回路の規則）の確認"),
+    (T + "chip/audit_fgs", "外部の提出候補 FGS（12/10）の監査の台本（r15 とのセルごとの突き合わせ、パッドの寸法、当方の検査に通す準備、図）"),
 ]
 SIM = [
     (T + "sim/afe/afe_noise.py", "AFE の雑音（静止した相の解析と高調波の和）"),
@@ -485,6 +487,7 @@ SPECS = [
 ]
 # 7. figures: folder -> what
 FIGURES = [
+    (D + "figures/gf180/fgs_20261210", "外部の提出候補 FGS の監査（12/10）：r15 との差、変えたパッドと規則"),
     (D + "figures/gf180/r15_20261128", "15 回目：図 44（CMRR、13 回目の AFE）、59〜62（マクロの波形、通し、ホストの模型）"),
     (D + "figures/gf180/r14_20261124", "14 回目：図 53〜58（マクロ、XOR、チップの STA、トランジスタの確かめ、デジタル側の雑音）"),
     (D + "figures/gf180/r13_20261119", "13 回目：図 46（PSRR）、48〜52（クロックの線、APPLY_NR、VER-07）"),

@@ -1,0 +1,12 @@
+# 外部の提出候補 FGS の監査の図（2026-12-10）
+
+外部のリポジトリ ymoriw/FT2026-EEG（コミット 930ac459）の `20261209/files/FGS.gds.gz` を、当方の 15 回目のチップ（r15、11/28）と比べた図。説明は [`gf180_fgs_audit_20261210.md`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/documentation/gf180_fgs_audit_20261210.md)。
+
+| 図 | 中身 |
+|---|---|
+| `gf180_fgs_01_changes.png` | FGS が r15 から変えた箇所：72 個のパッドのボンドパッド（Metal3 と Via3 の左下の角の比べ）、DVDD のパッド 8 個のクランプの Metal2 の端、名前の違うセルの対応 |
+| `gf180_fgs_02_pad_rules.png` | 変えたパッドと規則：スロットの幅（CUP.3）、開口の下の Via4（CUP.5）、ビアの配列の大きさ（CUP.7c）、開口から別の網の金属までの距離（PAD.19a） |
+| `gf180_fgs_03_pad_inputs.png` | デジタルマクロの出力（MISO、MISO_OE、DRDY_N）のパッドの入力での遷移時間と IO ライブラリの上限、パッドを含めた MISO の遅れ（r15。FGS も同じ配線） |
+
+- 対象：FGS.gds（展開、sha256 a4ce95a3…）、r15 の GDS（展開、sha256 816484ef…）。
+- 台本：[`geom.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs/geom.py)（測定、`geom.json`）、[`figs.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs/figs.py)（図 01、02）、[`pad_nets.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs/pad_nets.py) と [`pad_delay.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs/pad_delay.py)（測定）、[`figs_pad.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs/figs_pad.py)（図 03）。

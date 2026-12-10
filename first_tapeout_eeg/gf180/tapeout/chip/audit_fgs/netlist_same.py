@@ -9,6 +9,11 @@ paired by (model, x, y) without a graph matcher. The two netlists are the same c
      drain, and a resistor's two ends, may be swapped: the extraction orders them by geometry),
   3. the top-level pins (named after our labels) sit on paired nets under the same names.
 
+A device that the deck combined from several (a resistor of strips in series) is reported at the position of one of
+its members, and which one depends on the order of the shapes. Such a device finds no partner by position; it is then
+paired with a leftover device of the same model and parameters whose terminals sit on nets that steps 1-3 have
+already paired with its own. That pairing is checked against the net pairs, not assumed.
+
 This is a proof of equality, not a heuristic: the pairing is fixed by the positions, and every terminal is checked.
 
 usage: python -I netlist_same.py A.cir B.cir [OUT.json]
@@ -129,6 +134,25 @@ def compare(a, b):
         for x, y in zip(na, os_[0]):
             if not bind(x, y):
                 bad.append(("nets", k, na, os_[0]))
+    # leftovers (no partner at the same position): pair by model, parameters and already paired nets
+    left_a, left_b, by_nets = sorted(set(da) - set(db)), sorted(set(db) - set(da)), 0
+    for k in list(left_a):
+        ka, ma, na, para = da[k]
+        for q in left_b:
+            kb, mb, nb, parb = db[q]
+            if (ka, ma) != (kb, mb) or len(na) != len(nb):
+                continue
+            fit = [o for i, o in enumerate(orders(kb, nb))
+                   if (mos_par(parb, i == 1) if kb == "M" else parb) == para
+                   and all(fwd.get(x) == y and back.get(y) == x for x, y in zip(na, o))]
+            if fit:
+                left_a.remove(k)
+                left_b.remove(q)
+                by_nets += 1
+                break
+    out.update(paired_by_position=len(set(da) & set(db)), paired_by_nets=by_nets, only_in_a=len(left_a),
+               only_in_b=len(left_b), unpaired_devices=[str(da[k])[:160] for k in left_a[:4]] +
+               [str(db[k])[:160] for k in left_b[:4]])
     nets_a = {n for d in da.values() for n in d[2]} | {n for _, n in pa}
     nets_b = {n for d in db.values() for n in d[2]} | {n for _, n in pb}
     out.update(nets=[len(nets_a), len(nets_b)], paired_nets=len(fwd), pins=[len(pa), len(pb)],
@@ -143,6 +167,12 @@ def selftest(path):
     a = read(path)
     ok = compare(a, a)["same"]
     print("identical input:", "same" if ok else "DIFFERENT (wrong)")
+    k0 = next(k for k in sorted(a[1]) if a[1][k][0] == "R")
+    d = dict(a[1])
+    d[(k0[0], k0[1], str(float(k0[2]) + 2.0)) + k0[3:]] = d.pop(k0)
+    r = compare(a, (a[0], d))
+    ok = ok and r["same"] and r["paired_by_nets"] == 1
+    print("a combined resistor reported at another member's position:", "same" if r["same"] else "DIFFERENT (wrong)")
     found = 0
     keys = sorted(a[1])
     mos = [k for k in keys if a[1][k][0] == "M" and len(set(a[1][k][2])) == 4]

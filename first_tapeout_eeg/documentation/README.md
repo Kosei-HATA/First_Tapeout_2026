@@ -327,7 +327,7 @@
 | [`chip/precheck/magic_check.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/precheck/magic_check.py) | precheck と同じ Magic DRC の単独の実行 |
 | [`chip/precheck/magic_drc.tcl`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/precheck/magic_drc.tcl) | その Magic の台本 |
 | [`chip/precheck/cup_check.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/precheck/cup_check.py) | CUP（パッドの下の回路の規則）の確認 |
-| [`chip/audit_fgs/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs) | 外部の提出候補 FGS（12/10）の監査の台本（r15 とのセルごとの突き合わせ、パッドの寸法、当方の検査に通す準備、図） |
+| [`chip/audit_fgs/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/gf180/tapeout/chip/audit_fgs) | 外部の提出候補 FGS（12/10）の監査の台本（r15 とのセルごとの突き合わせ、パッドの寸法、当方の検査に通す準備、パッドのセルの網と抽出したネットリストの同一性の確認、マクロとパッドの間の網、図） |
 <!-- END GENERATED chipdata -->
 
 ## 6. 検証と評価の台本

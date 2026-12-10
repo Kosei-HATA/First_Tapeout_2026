@@ -394,7 +394,7 @@ CHIPDATA = [
     (T + "chip/precheck/magic_check.py", "precheck と同じ Magic DRC の単独の実行"),
     (T + "chip/precheck/magic_drc.tcl", "その Magic の台本"),
     (T + "chip/precheck/cup_check.py", "CUP（パッドの下の回路の規則）の確認"),
-    (T + "chip/audit_fgs", "外部の提出候補 FGS（12/10）の監査の台本（r15 とのセルごとの突き合わせ、パッドの寸法、当方の検査に通す準備、図）"),
+    (T + "chip/audit_fgs", "外部の提出候補 FGS（12/10）の監査の台本（r15 とのセルごとの突き合わせ、パッドの寸法、当方の検査に通す準備、パッドのセルの網と抽出したネットリストの同一性の確認、マクロとパッドの間の網、図）"),
 ]
 SIM = [
     (T + "sim/afe/afe_noise.py", "AFE の雑音（静止した相の解析と高調波の和）"),

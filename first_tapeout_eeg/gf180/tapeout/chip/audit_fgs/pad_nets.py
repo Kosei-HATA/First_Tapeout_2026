@@ -51,7 +51,8 @@ CPL_D = 0.6
 # IO library (ss_125C_2v97), bi_24t: pin capacitance (pF), limits
 PIN_C = {"A": 37.132, "OE": 88.338}            # fF
 MAX_TRAN, Y_MAX_C = 1.0, 500.0                 # ns (10-90 %), fF
-OUT_NETS = {"MISO": "A", "MISO_OE": "OE", "DRDY_N": "A"}     # macro output -> the pad pin it drives
+OUT_NETS = {"MISO": "A", "MISO_OE": "OE", "DRDY_N": "A", "RAW_DATA": "A", "RAW_CLK": "A"}   # macro output -> the pad pin
+# it drives: all five nets from the macro to a pad cell in the chip netlist (the other pad pins are tied)
 IN_NETS = ["CS_N", "SCLK", "MOSI", "RESET_N"]                # pad Y -> macro input
 CORNERS = [("ss", 125, 2.97), ("typical", 27, 3.3), ("ff", -40, 3.63)]
 NSEG = 20

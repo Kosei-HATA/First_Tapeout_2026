@@ -26,11 +26,11 @@ def main():
     nets, dly, out = json.load(open(sys.argv[1])), json.load(open(sys.argv[2])), sys.argv[3]
     os.makedirs(out, exist_ok=True)
     vizstyle.apply()
-    fig, (a, b) = plt.subplots(1, 2, figsize=(12.0, 4.6), layout="constrained", gridspec_kw=dict(width_ratios=[1.45, 1]))
+    fig, (a, b) = plt.subplots(1, 2, figsize=(14.5, 4.8), layout="constrained", gridspec_kw=dict(width_ratios=[1.9, 1]))
     fig.suptitle("Macro outputs to the pads: edges at the pad inputs are slower than the IO library allows; MISO still reaches "
                  "the pad inside the assumed 15 ns", x=0.01, ha="left", fontsize=12, fontweight="medium")
     fig.supxlabel(LABEL, x=0.995, ha="right", fontsize=8, color=MUTED)
-    names = ["MISO", "MISO_OE", "DRDY_N"]
+    names = ["MISO", "MISO_OE", "DRDY_N", "RAW_DATA", "RAW_CLK"]
     w = 0.25
     for i, n in enumerate(names):
         for j, (c, _, col) in enumerate(CORNERS):
@@ -40,12 +40,13 @@ def main():
             x = i + (j - 1) * w
             a.bar(x, v, width=w * 0.9, color=col, zorder=3)
             a.plot([x], [vw], marker="_", ms=13, mew=1.6, color=INK, zorder=5, ls="none")
-            a.text(x, v - 0.09, f"{v:.2f}", ha="center", va="top", fontsize=8.5, color=INK if c == "ff" else "white", zorder=6)
+            a.text(x, v - 0.09 if not 1.02 < v < 1.45 else 0.9, f"{v:.2f}", ha="center", va="top", fontsize=8,   # clear of the limit line
+                   color=INK if c == "ff" else "white", zorder=6)
             a.text(x, vw + 0.1, f"{vw:.2f}", ha="center", va="bottom", fontsize=8, color=INK2)
     a.axhline(1.0, color=BAD, lw=1.0, ls=(0, (4, 2)), zorder=4)
     a.text(0.995, 0.985, "dashed: IO library, max_transition 1.0 ns on A and OE", transform=a.transAxes, fontsize=8,
            color=BAD, va="top", ha="right")
-    a.set_xticks(range(3), [f"{n}\nto pad pin {nets[n]['pad_pin']}, wire about {nets[n]['wire_half_perimeter_um']:.0f} µm"
+    a.set_xticks(range(len(names)), [f"{n}\npin {nets[n]['pad_pin']}, wire {nets[n]['wire_half_perimeter_um']:.0f} µm"
                             for n in names])
     a.set_ylim(0, 6.6)
     a.set_ylabel("ns")

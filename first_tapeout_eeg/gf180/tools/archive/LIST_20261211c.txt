@@ -1,0 +1,6 @@
+# 12/11 (third list): finished output of the fifth round of the FGS audit (precheck 1.8.3 on FGS, both runs,
+# and the cell-by-cell Magic runs). Internal disk at 31 GiB free before the move.
+gf180/tapeout/layout/runs/precheck/runs/pre_20261211_fgs_v183
+gf180/tapeout/layout/runs/precheck/runs/pre_20261211b_fgs_v183
+gf180/tapeout/layout/runs/precheck/chip_top_pre_20261211b_fgs_v183.gds
+gf180/tapeout/layout/runs/audit_fgs_20261209/magic_drc_time

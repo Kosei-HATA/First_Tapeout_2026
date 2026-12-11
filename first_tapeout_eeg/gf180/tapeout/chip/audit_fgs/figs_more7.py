@@ -229,8 +229,8 @@ def fig16(res, out):
 
 def fig17(loop, base, rdir, out):
     runs = {"none": base}
-    for n in sorted(os.listdir(rdir)):
-        if n.startswith("loop_") and n[5:] in loop:
+    for n in sorted(os.listdir(rdir), key=lambda n: n != "loop_nominal"):
+        if n.startswith("loop_") and n[5:] in loop and n[5:] != "none":
             runs[n[5:]] = os.path.join(rdir, n)
     data = {}
     for tag, d in runs.items():
@@ -244,10 +244,15 @@ def fig17(loop, base, rdir, out):
     for tag in runs:
         if tag != "none":
             x = loop[tag]
-            head.append(f"{lab[tag][0]}: {x['frames_with_a_different_dac1_level']} of {x['frames']} frames with another DAC1 level, AVDD current {x['iavdd_ma']:.2f} mA "
-                        f"(without {x['iavdd_none_ma']:.2f} mA)")
-    fig.suptitle("The extracted ADC loop with OTA1's supply networks (20 kHz, 0.28 V pk at the ADC input, 100 us): the loop keeps tracking the input.\n" + "; ".join(head),
-                 x=0.01, ha="left", fontsize=12, fontweight="medium")
+            f, f0 = x["fit"], loop["none"]["fit"]
+            head.append(f"{lab[tag][0]}: ADC supply current {f['iavdd_mean_ma']:.2f} mA (without {f0['iavdd_mean_ma']:.2f} mA), fitted DAC1 level {f['dac1_level']:.4f} "
+                        f"(without {f0['dac1_level']:.4f}), residual {f['residual']:.4f} rms (without {f0['residual']:.4f})")
+    sums = [f"{'equal' if round(loop[t]['mean_level'] * loop[t]['clocks']) == round(loop[t]['mean_level_none'] * loop[t]['clocks']) else 'different by ' + str(abs(round(loop[t]['mean_level'] * loop[t]['clocks']) - round(loop[t]['mean_level_none'] * loop[t]['clocks'])))} ({lab[t][0].split(',')[0]})"
+            for t in runs if t != "none" and "mean_level" in loop[t]]
+    fig.suptitle("The extracted ADC loop with OTA1's supply networks tracks the input as without them: the fitted DAC1 level moves by 0.3 % or less and the sum of the 82 DAC1 levels is "
+                 + ", ".join(sums) + ".\n"
+                 "The error at the summing node grows as OTA1's transconductance falls (20 kHz, 0.28 V pk at the ADC input, 100 us; one short run per case, not a measure of in-band noise).\n"
+                 + "\n".join(head), x=0.01, ha="left", fontsize=12, fontweight="medium")
     fig.supxlabel("adc_loop_mc.py's typical run of r12 (eeg_adc, eeg_bias, eeg_ref extracted, the chip's reference path, AVDD 3.245 V at the ADC) with the networks on OTA1's devices; "
                   "window 20-100 us as tr_window.py", x=0.995, ha="right", fontsize=8, color=MUTED)
     sel = t0 >= 20e-6
@@ -262,8 +267,10 @@ def fig17(loop, base, rdir, out):
     for tag, (t, c) in data.items():
         ax.plot(t * 1e6, (c[:, 3] - c[:, 4]) * 1e3, color=lab[tag][1], lw=0.8, zorder=2 if tag != "none" else 1)
     ax.set_xlim(60, 66)
+    yb = np.concatenate([((c[:, 3] - c[:, 4]) * 1e3)[(t >= 60e-6) & (t <= 66e-6)] for t, c in data.values()])
+    ax.set_ylim(yb.min() - 0.05, yb.max() + 0.05)
     ax.set_xlabel("time (us)")
-    ax.set_title("(b) Summing node I1P - I1N (mV), six frames")
+    ax.set_title("(b) Summing node I1P - I1N (mV), six clocks")
     ax = fig.add_subplot(gs[2])
     for tag, (t, c) in data.items():
         ax.step(t * 1e6, np.rint((c[:, 9] + 0.5) * 31), where="post", color=lab[tag][1], lw=1.0 if tag != "none" else 2.2, zorder=2 if tag != "none" else 1)
@@ -273,10 +280,11 @@ def fig17(loop, base, rdir, out):
     ax.set_title("(c) DAC1 level (0-31)")
     ax = fig.add_subplot(gs[3])
     ax.axis("off")
-    rows = [("", *[lab[t][0].split(",")[0] for t in runs])]
+    rows = [("", *[{"none": "without", "nominal": "nominal", "high_gbulk": "high"}.get(t, t) for t in runs])]
     keys = (("loop gain", "loop_gain", "{:.4f}"), ("DAC1 level (x full scale)", "dac1_level", "{:.4f}"), ("residual (rms)", "residual", "{:.4f}"),
             ("O1 swing (mV pk-pk)", "o1_pp_mv", "{:.1f}"), ("O2 swing (mV pk-pk)", "o2_pp_mv", "{:.1f}"), ("summing node (uV rms)", "i1_rms_uv", "{:.0f}"),
-            ("AVDD current (mA)", "iavdd", "{:.2f}"), ("codes equal to ideal thresholds", "agree", "{:.3f}"))
+            ("summing node (mV peak)", "i1_pk_mv", "{:.3f}"), ("O1 common mode (V)", "o1_cm_v", "{:.4f}"), ("ADC supply current (mA)", "iavdd_mean_ma", "{:.3f}"),
+            ("codes at ideal thresholds", "agree", "{:.3f}"))
     for name, k, f in keys:
         rows.append((name, *[f.format(loop[t]["fit"][k]) if t in loop and k in loop[t].get("fit", {}) else "-" for t in runs]))
     tb = ax.table(cellText=rows, loc="center", cellLoc="left", colWidths=[0.46] + [0.18] * len(runs))
@@ -287,7 +295,13 @@ def fig17(loop, base, rdir, out):
         cell.set_edgecolor("#e2e8f0")
         if r == 0:
             cell.set_text_props(color=INK, fontweight="medium")
-    ax.set_title("(d) Sine fit over 20-100 us")
+    for tag in runs:
+        if tag != "none" and "clocks_with_a_different_dac1_level" in loop[tag]:
+            x = loop[tag]
+            rows_ = (f"{lab[tag][0].split(',')[0]}: {x['clocks_with_a_different_dac1_level']} of {x['clocks']} clocks with another DAC1 level than without (largest {x['largest_level_difference']}),\n"
+                     f"   sum of the levels {round(x['mean_level'] * x['clocks'])} against {round(x['mean_level_none'] * x['clocks'])}")
+            ax.text(0.0, 0.10 - 0.09 * (list(runs).index(tag) - 1), rows_, transform=ax.transAxes, fontsize=7.5, color=MUTED, va="top")
+    ax.set_title("(d) Sine fit and levels over 20-100 us")
     p = os.path.join(out, "gf180_fgs_17_adc_loop_supply_r.png")
     fig.savefig(p)
     print("wrote", p)

@@ -1,0 +1,4 @@
+# 12/12: finished output of the seventh round of the FGS audit (the simulations with the supply wire and via resistance
+# of item B6: OTA1, the AFE boosters, the ADC loop, the static sweeps and the sine tests). Internal disk at 30 GiB free
+# before the move.
+gf180/tapeout/pex/runs/supply_r

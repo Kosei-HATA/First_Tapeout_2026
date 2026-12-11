@@ -627,7 +627,8 @@ def run_enob(mutate=False, ota_nl=False):
     """The sine test with the typical die's OTA1 as the benches found it with the networks. Plain: the DC gain and the
     ADC's noise entries. ota_nl: enob_sine.py --ota-nl as well (the OTAs' static nonlinearity in the loop), with OTA1's
     nonlinear part from this script's static sweeps (run_static). mutate: the check of the check (plain: OTA1's gain
-    x 0.003; ota_nl: OTA1's nonlinear part x 1000), one record."""
+    x 0.003; ota_nl: OTA1's nonlinear part x 1e5, i.e. 0.07 mV at the 0.1 V of O1's swing, a third harmonic near
+    -85 dBc that the SINAD of about 102 dB must show), one record."""
     res = json.load(open(os.path.join(OUT, "supply_r.json")))
 
     def mean(r, bulk, key):
@@ -636,7 +637,7 @@ def run_enob(mutate=False, ota_nl=False):
         assert len(v) == 2, (r, bulk, len(v))
         return float(np.mean(v))
     cases = {"none": ("none", "local"), "nominal": ("nominal", "local"), "high_gbulk": ("high", "global")}
-    mut = ("mutation_nl_x1000" if ota_nl else "mutation_a1_x0.003") if mutate else None
+    mut = ("mutation_nl_x1e5" if ota_nl else "mutation_a1_x0.003") if mutate else None
     if mutate:
         cases = {mut: ("none", "local")}
     sfx, pre = ("_otanl", "enob_nl_") if ota_nl else ("", "enob_")
@@ -661,7 +662,7 @@ def run_enob(mutate=False, ota_nl=False):
         E.N_ADC = {k: v * k_n for k, v in orig_noise.items()}
         E.OUT = os.path.join(OUT, pre + tag)
         if ota_nl:
-            c1 = static_fit("none" if mutate else tag)[1] * (1000.0 if mutate else 1.0)
+            c1 = static_fit("none" if mutate else tag)[1] * (1e5 if mutate else 1.0)
 
             def loop_nl(dies_, m_, c1=c1):           # every column of --quick is the typical die
                 nl1, nl2, used = orig_nl(dies_, m_)

@@ -12,7 +12,11 @@ shapes with the expectation:
   E  Metal5 and Metal4 31 x 31 um with a Via4 row  flagged on both (no via exemption)
   F  Metal4 31 x 31 um                             flagged
 
-Usage: mslot_magic_test.py WORKDIR IMAGE OUT.json
+With GDS and cell names, each named cell is also cut out of the GDS (with its subcells) and run alone:
+the rules Magic reports for it, the number of boxes and of distinct boxes. This shows what the rule does
+on real cells (a PDK pad cell, a MIM capacitor cell) without the hours of a full-chip run.
+
+Usage: mslot_magic_test.py WORKDIR IMAGE OUT.json [GDS CELL [CELL ...]]
   (WORKDIR is mounted into the container; python with klayout.db)
 """
 import json
@@ -73,6 +77,63 @@ def build(path):
     ly.write(path)
 
 
+CELL_TCL = """gds readonly true
+gds read /data/%(gds)s
+load %(cell)s
+select top cell
+expand
+drc euclidean on
+drc style drc(full)
+drc check
+drc catchup
+set r [drc listall why]
+set f [open /data/%(tag)s.out w]
+foreach {why boxes} $r {
+    set seen [dict create]
+    foreach b $boxes { dict set seen $b 1 }
+    puts $f "WHY [llength $boxes] [dict size $seen] $why"
+}
+close $f
+quit -noprompt
+"""
+
+
+def run_cells(work, image, gds, names):
+    ly = kdb.Layout()
+    ly.read(gds)
+    res = {}
+    for i, name in enumerate(names):
+        cell = ly.cell(name)
+        if cell is None:
+            res[name] = {"error": "no such cell"}
+            continue
+        tag = f"cell{i}"
+        opt = kdb.SaveLayoutOptions()
+        opt.add_cell(cell.cell_index())
+        opt.select_all_layers()
+        ly.write(os.path.join(work, tag + ".gds"), opt)
+        with open(os.path.join(work, tag + ".tcl"), "w") as f:
+            f.write(CELL_TCL % dict(gds=tag + ".gds", cell=name, tag=tag))
+        outp = os.path.join(work, tag + ".out")
+        if os.path.exists(outp):
+            os.remove(outp)
+        cmd = ["docker", "run", "--rm", "--network=none", "--platform", "linux/amd64", "--memory=1500m",
+               "-v", f"{work}:/data", image, "magic", "-dnull", "-noconsole", "-rcfile",
+               "/workspace/gf180mcu/gf180mcuD/libs.tech/magic/gf180mcuD.magicrc", f"/data/{tag}.tcl"]
+        with open(os.path.join(work, tag + ".log"), "w") as log:
+            rc = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT).returncode
+        rules = {}
+        if os.path.exists(outp):
+            for line in open(outp):
+                if line.startswith("WHY "):
+                    _, n, d, why = line.rstrip("\n").split(" ", 3)
+                    rules[why] = {"boxes": int(n), "distinct_boxes": int(d)}
+        box = cell.dbbox()
+        res[name] = {"rc": rc, "size_um": [round(box.width(), 3), round(box.height(), 3)], "finished": os.path.exists(outp), "rules": rules}
+        print(f"cell {name} ({box.width():.1f} x {box.height():.1f} um): rc {rc}, rules {rules}")
+    return res
+
+
 def main():
     work, image, out = sys.argv[1:4]
     os.makedirs(work, exist_ok=True)
@@ -113,6 +174,9 @@ def main():
     ok = rc == 0 and not other and all(found[n]["Metal5"] == e5 and found[n]["Metal4"] == e4 for n, (_, e5, e4) in SHAPES.items())
     rep = {"image": image, "rc": rc, "magic_count": count, "rules": sorted(hits), "distinct_boxes": {k: len(v) for k, v in hits.items()},
            "found": found, "expected": {n: {"Metal5": e5, "Metal4": e4} for n, (_, e5, e4) in SHAPES.items()}, "other_rules": other, "ok": ok}
+    if len(sys.argv) > 5:
+        rep["cells_of"] = sys.argv[4]
+        rep["cells"] = run_cells(work, image, sys.argv[4], sys.argv[5:])
     with open(out, "w") as f:
         json.dump(rep, f, indent=1)
     for n in SHAPES:

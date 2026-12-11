@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Figures of the audit's fifth round of checks of FGS (12/11).
 
-  10  precheck 1.8.3 on FGS against the 1.8.2 run (precheck_cmp.py) and the metal slot rule that the new Magic
-      deck carries, in three readings (new_rules_183.py, slot_nets.py)
+  10  what the Magic decks of precheck 1.8.2 and 1.8.3 flag, cell by cell (magic_drc_time.py) and on the whole
+      chip (precheck_cmp.py), and the metal slot rule in three readings (new_rules_183.py, slot_nets.py)
   11  the bond wires on the default board: supply pad currents with one wire open (bond_n1.py), the coupling
       of every wire into the reference and electrode loops (wire_couple.py), and the nets of the wells and
       substrate taps in metal alone (soft_connect.py)
 
 usage: gf180/tools/venv310/bin/python -I figs_more4.py PRECHECK_CMP.json NEW_RULES.json BOND_N1.json
-                                                       WIRE_COUPLE.json SOFT_CONNECT.json OUTDIR
-Writes OUTDIR/gf180_fgs_10_precheck183_slot.png and OUTDIR/gf180_fgs_11_wires_metal_nets.png."""
+                                                       WIRE_COUPLE.json SOFT_CONNECT.json OUTDIR [AUDIT_DIR]
+Writes OUTDIR/gf180_fgs_11_wires_metal_nets.png and, with AUDIT_DIR (the folder holding magic_drc_time_*.json of
+magic_drc_time.py and wire_geom.json), OUTDIR/gf180_fgs_10_precheck183_slot.png. Figure 10 is drawn without
+PRECHECK_CMP.json too (a missing file); its whole-chip rows are then left out."""
+import glob
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -34,52 +38,93 @@ def bare(ax, keep=("bottom",)):
         sp.set_visible(k in keep)
 
 
-def fig10(cmp_, rules, out):
-    fig = plt.figure(figsize=(19.0, 6.9), layout="constrained")
-    gs = fig.add_gridspec(1, 3, width_ratios=[1.0, 0.95, 1.35])
-    new, old = cmp_["new"], cmp_["old"]
-    mag = new["magic"]["total"]
-    fig.suptitle(f"precheck 1.8.3 passes FGS; its Magic deck now carries a slot rule with no exemptions and reports {mag:,} places, "
-                 "all of them wide metal that the KLayout deck (0 violations) and the rulebook's exemptions treat differently",
-                 x=0.01, ha="left", fontsize=12, fontweight="medium")
-    fig.supxlabel("FGS.gds (a4ce95a3…); precheck 1.8.2 run of 12/10 and 1.8.3 run of 12/11, both --slot 1x0p5 --cob; "
-                  "slot rule MSLOT.1: metal wider than 30 um needs slots; measured on the GDS by new_rules_183.py", x=0.995, ha="right", fontsize=8, color=MUTED)
+def short(rules):
+    """Rule numbers out of Magic's rule texts, e.g. 'Metal5 maximum width ... (MSLOTMT.1)' -> 'MSLOTMT.1'."""
+    names = sorted({re.findall(r"\(([A-Za-z0-9_.]+)\)\s*$", r)[-1] if re.findall(r"\(([A-Za-z0-9_.]+)\)\s*$", r) else r for r in rules})
+    return ", ".join(names) if names else "0"
 
-    # (a) the two precheck runs
+
+def fig10(cmp_, rules, extra, out):
+    fig = plt.figure(figsize=(19.5, 7.4), layout="constrained")
+    gs = fig.add_gridspec(1, 3, width_ratios=[1.25, 0.85, 1.25])
+    done = cmp_ is not None and cmp_["new"]["magic"]["exists"] and cmp_["new"]["magic"]["count_line"] is not None
+    if done:
+        tail = f"; the whole-chip run of precheck 1.8.3 reports {cmp_['new']['magic']['total']:,} boxes"
+        if cmp_.get("match_ok"):
+            tail += f", all of them on the {sum(v['measured_places'] for v in cmp_['match'].values())} measured places"
+    else:
+        tail = "; the whole-chip run of precheck 1.8.3 was still in its Magic step when this was drawn"
+    fig.suptitle("The Magic deck of precheck 1.8.3 has a slot rule without the rulebook's exemptions: it flags the PDK's own bond pad, the capacitor plates "
+                 "and 11 wide plates of FGS,\nwhile the KLayout deck, the one check that stops the flow, reads 0 places" + tail,
+                 x=0.01, ha="left", fontsize=12, fontweight="medium")
+    fig.supxlabel("FGS.gds (a4ce95a3…); Magic 8.3.706 with the PDK decks inside the two precheck images (1.8.2: PDK 90e033ba, 1.8.3: PDK 18519922), drc style drc(full) as in the flow; "
+                  "slot rule MSLOT.1: metal wider than 30 um needs slots; places measured on the GDS by new_rules_183.py", x=0.995, ha="right", fontsize=8, color=MUTED)
+
+    # (a) what each Magic deck flags, cell by cell
     ax = fig.add_subplot(gs[0])
     ax.set_axis_off()
-    rows = [("check", "1.8.2 (12/10)", "1.8.3 (12/11)")]
-    for key, label in (("klayout__density_error__count", "density"), ("klayout__zero_area_polygons__count", "zero-area polygons"),
-                       ("klayout__antenna_error__count", "antenna"), ("klayout__drc_error__count", "KLayout DRC"), ("magic__drc_error__count", "Magic DRC")):
-        rows.append((label, f"{old['metrics'].get(key, '-'):,}" if isinstance(old["metrics"].get(key), int) else str(old["metrics"].get(key, "-")),
-                     f"{new['metrics'].get(key, '-'):,}" if isinstance(new["metrics"].get(key), int) else str(new["metrics"].get(key, "-"))))
-    rows.append(("steps run", str(len(old["steps"])), str(len(new["steps"]))))
-    rows.append(("flow result", old["result"], new["result"]))
-    rows.append(("warnings in the flow log", str(len(old["warnings"])), str(len(new["warnings"]))))
-    rows.append(("PDK (open_pdks)", old["versions"].get("pdk", "")[:8], new["versions"].get("pdk", "")[:8]))
-    rows.append(("KLayout", old["versions"].get("klayout", ""), new["versions"].get("klayout", "")))
-    rows.append(("Magic", old["versions"].get("magic", ""), new["versions"].get("magic", "")))
-    y0, dy = 0.93, 0.066
+    t = extra["times"]
+
+    def both(names):
+        a = set()
+        b = set()
+        for n in names:
+            d = t.get(n)
+            if d is None or "b" not in d["images"]:
+                return None
+            if not (d["images"]["a"]["check"]["finished"] and d["images"]["b"]["check"]["finished"]):
+                return None
+            a |= set(d["images"]["a"]["check"]["rules"])
+            b |= set(d["images"]["b"]["check"]["rules"])
+        return short(a), short(b)
+
+    rows = [("cell or block, run alone", "Magic deck of 1.8.2", "Magic deck of 1.8.3")]
+    groups = [("PDK library pad cells (asig_5p0, bi_24t, dvdd, dvss)", [f"pdk_gf180mcu_fd_io__{k}" for k in ("asig_5p0", "bi_24t", "dvdd", "dvss")]),
+              ("FGS pad cells, Metal2-4 replaced (4 kinds, 72 placed)", ["T62P_gf180mcu_fd_io__asig_5p0", "T62P_gf180mcu_fd_io__bi_24t", "FG2E_b5a05466db29", "T62P_gf180mcu_fd_io__dvss"]),
+              ("pad ring (padring)", ["padring"]),
+              ("MIM capacitor cell (eeg_c1a)", ["eeg_c1a"]),
+              ("AFE (afe_top)", ["afe_top"]), ("ADC (adc_top)", ["adc_top"]),
+              ("digital macro (eeg_digital_top)", ["eeg_digital_top"]), ("bias (eeg_bias)", ["eeg_bias"]),
+              ("reference buffers (eeg_ref)", ["eeg_ref"]), ("test multiplexer (eeg_testmux)", ["eeg_testmux"]),
+              ("Metal5 fill cell (21,283 squares)", ["METAL5_FILL"])]
+    for label, names in groups:
+        r = both(names)
+        if r is not None:
+            rows.append((label, r[0], r[1]))
+    if cmp_ is not None:
+        old, new = cmp_["old"], cmp_["new"]
+        o = f"{old['magic']['total']:,}" if old["magic"]["count_line"] is not None else "-"
+        if done:
+            n = f"{new['magic']['total']:,} boxes: " + short([r for r, _ in new["magic"]["by_rule"]])
+        else:
+            n = "running"
+        rows.append(("whole chip, precheck step 13 (boxes)", o, n))
+        rows.append(("   run time of step 13", old["runtime"].get("13-magic-drc", "-")[:8], new["runtime"].get("13-magic-drc", "running")[:8]))
+        rows.append(("KLayout DRC, precheck step 15 (stops the flow)", str(old["metrics"].get("klayout__drc_error__count", "-")),
+                     str(new["metrics"].get("klayout__drc_error__count", "not reached yet"))))
+    y0, dy = 0.965, 0.056
     for i, (a, b, c) in enumerate(rows):
         y = y0 - i * dy
         w = "medium" if i == 0 else "normal"
         col = MUTED if i == 0 else INK
-        ax.text(0.02, y, a, transform=ax.transAxes, fontsize=10, color=col, fontweight=w, va="center")
-        ax.text(0.60, y, b, transform=ax.transAxes, fontsize=10, color=col, fontweight=w, va="center", ha="right")
-        hot = i > 0 and b != c and a in ("Magic DRC",)
-        ax.text(0.97, y, c, transform=ax.transAxes, fontsize=10, color=NEW if hot else col, fontweight="bold" if hot else w, va="center", ha="right")
-        ax.plot([0.02, 0.97], [y - dy / 2, y - dy / 2], transform=ax.transAxes, color="#e2e8f0", lw=0.6)
-    yb = y0 - len(rows) * dy - 0.02
-    lines = ["Magic DRC by rule in 1.8.3:"] + [f"   {n:>4,}   {r}" for r, n in new["magic"]["by_rule"][:8]]
-    ax.text(0.02, yb, "\n".join(lines), transform=ax.transAxes, fontsize=8.6, color=INK2, va="top", linespacing=1.45)
-    ax.set_title("The two precheck runs on FGS\n(the flow does not stop on Magic DRC; every other count is 0)")
+        ax.text(0.0, y, a, transform=ax.transAxes, fontsize=9.2, color=col, fontweight=w, va="center")
+        ax.text(0.615, y, b, transform=ax.transAxes, fontsize=9.2, color=col, fontweight=w, va="center", ha="center")
+        hot = i > 0 and "MSLOT" in c
+        ax.text(1.0, y, c, transform=ax.transAxes, fontsize=9.2 if len(c) < 34 else 8.0, color=NEW if hot else col, fontweight="bold" if hot else w, va="center", ha="right")
+        ax.plot([0.0, 1.0], [y - dy / 2, y - dy / 2], transform=ax.transAxes, color="#e2e8f0", lw=0.6)
+    yb = y0 - len(rows) * dy - 0.005
+    note = ("MSLOT3.1 / MSLOT4.1 / MSLOTMT.1: Metal3 / Metal4 / Metal5 wider than 30 um without slots.\n"
+            "No other rule is flagged in any cell, and nothing on the Metal2-4 that FGS replaced in its pads.\n"
+            "The flow does not stop on Magic DRC (precheck.py sets ERROR_ON_MAGIC_DRC to False).")
+    ax.text(0.0, yb, note, transform=ax.transAxes, fontsize=8.6, color=INK2, va="top", linespacing=1.45)
+    ax.set_title("What each Magic deck flags, cell by cell\n(the same shapes through the Magic of both precheck images)")
 
     # (b) the three readings per level
     ax = fig.add_subplot(gs[1])
     levels = ["Metal1", "Metal2", "Metal3", "Metal4", "Metal5"]
     kinds = [("under a pad opening", REF), ("over or under a MIM capacitor", "#a5b4fc"), ("other", NEW)]
     width = 0.26
-    for j, (reading, label) in enumerate((("magic", "Magic's rule\n(no exemption)"), ("manual", "rulebook\n(its exemptions)"), ("deck", "KLayout deck"))):
+    for j, reading in enumerate(("magic", "manual", "deck")):
         for i, n in enumerate(levels):
             row = rules["layers"][n]
             x = i + (j - 1) * width
@@ -97,15 +142,18 @@ def fig10(cmp_, rules, out):
             ax.text(x, tot + 3, f"{tot}", ha="center", fontsize=8.5, color=INK2)
     ax.set_xticks(range(len(levels)), levels)
     ax.set_ylabel("places where a 30 x 30 um square fits")
-    ax.set_ylim(0, 200)
+    ax.set_ylim(0, 215)
     ax.grid(axis="x", visible=False)
     bare(ax)
     ax.legend(handles=[Patch(color=c, label=k) for k, c in kinds] + [Patch(color=ALT, label="KLayout deck's reading (all 0)")],
-              loc="upper left", fontsize=8.5, title="per level, left to right: Magic's rule, the rulebook, the KLayout deck", title_fontsize=8.5, alignment="left")
-    ax.set_title("Wide metal by reading of the slot rule\n(the deck also takes out metal broken up by via rows)")
+              loc="upper left", fontsize=8.5, title="per level, left to right:\nMagic's rule, the rulebook, the KLayout deck", title_fontsize=8.5, alignment="left")
+    ax.set_title("Wide metal in FGS by reading of the slot rule\n(329 / 111 / 0 places; the deck also takes out metal broken up by via rows)")
 
     # (c) where they are
-    ax = fig.add_subplot(gs[2])
+    gc = gs[2].subgridspec(2, 1, height_ratios=[3.1, 1.0])
+    ax = fig.add_subplot(gc[0])
+    axn = fig.add_subplot(gc[1])
+    axn.set_axis_off()
     ax.add_patch(Rectangle((0, 0), *DIE, fill=False, ec="#cbd5e1", lw=1.0))
     col = {"Metal3": ALT, "Metal4": AMB, "Metal5": NEW}
     for n in ("Metal5", "Metal4", "Metal3"):
@@ -114,27 +162,27 @@ def fig10(cmp_, rules, out):
             other = x["kind"] == "other"
             ax.add_patch(Rectangle((b[0], b[1]), b[2] - b[0], b[3] - b[1], fc=col[n] if other else "#c7d2fe", ec=col[n] if other else "#a5b4fc",
                                    alpha=0.85 if other else 0.55, lw=0.6, zorder=4 if other else 2))
-    for p in cmp_.get("pads_um", []):
+    for p in extra.get("pads_um", []):
         ax.add_patch(Rectangle((p[0] - 34, p[1] - 32.7), 68, 65.3, fc=REF, ec="none", alpha=0.9, zorder=3))
     notes = {}
     for r in rules.get("manual_by_net", []):
         if r["kind"] == "other":
             notes.setdefault(r["net"], []).append(f"{r['layer']} x{r['places']}")
-    txt = ["wide metal outside pads and capacitors (rulebook's reading), by net:"]
-    name = {"no pad (cell afe_top)": "input plates and shields between the switches and the AFE (internal nets)"}
+    txt = ["the 11 places outside pads and capacitors, by net:"]
+    name = {"no pad (cell afe_top)": "plates inside the AFE (internal nets)"}
     for net, v in notes.items():
         txt.append(f"   {name.get(net, net)}: {', '.join(v)}")
-    ax.text(0.0, -0.13, "\n".join(txt), transform=ax.transAxes, fontsize=8.5, color=INK2, va="top", linespacing=1.4)
+    axn.text(0.52, 0.98, "\n".join(txt), transform=axn.transAxes, fontsize=8.5, color=INK2, va="top", linespacing=1.4)
     ax.set_xlim(-60, DIE[0] + 60)
     ax.set_ylim(-60, DIE[1] + 60)
     ax.set_aspect("equal")
     ax.set_xlabel("x (um)")
     ax.set_ylabel("y (um)")
     ax.grid(visible=False)
-    ax.legend(handles=[Patch(color=REF, label="Metal5 under the 72 bond openings (PDK pad, exempt in the rulebook)"),
-                       Patch(color="#c7d2fe", label="Metal5 plates over MIM capacitors"),
-                       Patch(color=NEW, label="Metal5, other"), Patch(color=AMB, label="Metal4, other"), Patch(color=ALT, label="Metal3, other")],
-              loc="upper center", bbox_to_anchor=(0.5, 1.0), ncols=2, fontsize=8.2)
+    axn.legend(handles=[Patch(color=REF, label="Metal5 under the 72 bond openings\n(PDK pad, exempt in the rulebook)"),
+                        Patch(color="#c7d2fe", label="Metal5 plates over MIM capacitors"),
+                        Patch(color=NEW, label="Metal5, other"), Patch(color=AMB, label="Metal4, other"), Patch(color=ALT, label="Metal3, other")],
+               loc="upper left", bbox_to_anchor=(0.0, 1.02), ncols=1, fontsize=8.4)
     ax.set_title("Where the wide metal is\n(the 146 Metal4 bottom plates of the capacitors, exempt in the rulebook, are not drawn)")
     path = os.path.join(out, "gf180_fgs_10_precheck183_slot.png")
     fig.savefig(path)
@@ -269,8 +317,12 @@ def main():
     cmp_, rules, n1, wc, sc = (json.load(open(p)) if os.path.exists(p) else None for p in a[:5])
     out = a[5]
     vizstyle.apply()
-    if cmp_ is not None:
-        fig10(cmp_, rules, out)
+    if len(a) > 6:
+        geom = dict(json.load(open(os.path.join(a[6], "wire_geom.json")))["geometry"])
+        extra = {"times": {}, "pads_um": [[DIE[0] / 2 + x * 1e3, DIE[1] / 2 + y * 1e3] for x, y, _ in geom["pads"]]}
+        for p in sorted(glob.glob(os.path.join(a[6], "magic_drc_time_*.json"))):
+            extra["times"][os.path.basename(p)[len("magic_drc_time_"):-len(".json")]] = json.load(open(p))
+        fig10(cmp_, rules, extra, out)
     fig11(n1, wc, sc, out)
     print("FIGS_MORE4_DONE", out)
 

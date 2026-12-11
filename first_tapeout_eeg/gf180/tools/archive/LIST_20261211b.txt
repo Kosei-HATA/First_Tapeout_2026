@@ -1,0 +1,8 @@
+# 12/11 (second list): after the precheck 1.8.3 image (10.6 GB) the internal disk stood at 28 GiB free.
+# Finished output of the FGS audit (12/10) and two older finished runs.
+gf180/tapeout/layout/runs/precheck/runs/pre_20261210_fgs_v182
+gf180/tapeout/layout/runs/precheck/chip_top_pre_20261210_fgs_v182.gds
+gf180/tapeout/layout/runs/audit_fgs_20261209/inj_split
+gf180/tapeout/layout/runs/audit_fgs_20261209/lvs_netgen
+gf180/tapeout/digital/eeg_adc_dig/runs/f3_rerun_20261119
+gf180/tapeout/pex/runs/e2e_startup

@@ -40,6 +40,9 @@ well: supply_r_bias.py --sides ds, the chip's state); both_nominal, both_high_gb
 with OTA1's networks, --sides dd: the first pass of 12/12, kept as a decomposition; no sine test).
 
 Usage: gf180/tools/venv310/bin/python gf180/tapeout/pex/ota1_bw.py ac | fit | loop | check | enob [--cases ...] [--mutate]
+       loop and enob take --dac2 K: DAC2's full-scale current x K (the bias block's supply networks raise the DAC2
+       references, supply_r_quant.py dc; the result's tag gets _dac2x<K>). loop also fits DAC1's level against the
+       input, as tr_window.py does on the extracted runs
 Output: runs/ota1_bw/ (per case the bench folders with AT.npz; ota1_bw_fit.json, ota1_bw_loop.json, ota1_bw_enob.json)
 """
 import argparse
@@ -456,6 +459,14 @@ def wave(die, dyn, f, amp, nclk, nsub=512, hold=False):
     return codes, rec
 
 
+DAC2 = 1.0         # --dac2: DAC2's full-scale current against the model's (the bias block's networks raise the DAC2
+#                    references IDP / IDN: x 1.023 nominal, x 1.120 high at typical, a DC run of eeg_bias, 12/12)
+
+
+def sfx():
+    return f"_dac2x{DAC2:g}" if DAC2 != 1.0 else ""
+
+
 def run_loop_check(tags, nclk=2100):
     """the model loop on the extracted loop runs' stimulus (20 kHz, 0.28 V pk): the virtual ground and O1 against the
     transistor runs; first the stepped loop with the input held against simulate_n (codes identical)"""
@@ -473,6 +484,7 @@ def run_loop_check(tags, nclk=2100):
         die = typical_die()
         k_a, _ = case_ratios(tag)
         die.a1 *= k_a
+        die.k_rd2 /= DAC2
         dyn = dyn_of(tag)
         ch, _ = wave(die, dyn, 20e3, 0.28, 400, nsub, hold=True)
         ad, b, ad0, b0 = (x[None] for x in coeffs_dyn(die, B.ELD))
@@ -485,15 +497,23 @@ def run_loop_check(tags, nclk=2100):
         nw = (nclk - i0) // (i1 - i0)
         rms_w = [float(np.sqrt(np.mean(vx[(i0 + j * (i1 - i0)) * nsub:(i0 + (j + 1) * (i1 - i0)) * nsub] ** 2))) for j in range(nw)]
         x1 = rec[i0 * nsub:, 0]
-        o = dict(stepped_equals_simulate_n=same, vx_rms_uv=float(np.sqrt(np.mean(win ** 2)) * 1e6), vx_pk_mv=float(np.abs(win).max() * 1e3),
+        # DAC1's level against the input, as tr_window.py fits the extracted runs (level = code / 31 - 0.5)
+        tt = (np.arange(i0, nclk) + 0.5) * m.T
+        am = np.column_stack([np.sin(2 * np.pi * 20e3 * tt), np.cos(2 * np.pi * 20e3 * tt), np.ones_like(tt)])
+        yy = codes[i0:] / 31.0 - 0.5
+        cf = np.linalg.lstsq(am, yy, rcond=None)[0]
+        fit = dict(dac1_level=float(np.hypot(cf[0], cf[1])), dac1_phase_deg=float(np.degrees(np.arctan2(cf[1], cf[0]))), dac1_residual=float(np.std(yy - am @ cf)))
+        o = dict(stepped_equals_simulate_n=same, **fit, vx_rms_uv=float(np.sqrt(np.mean(win ** 2)) * 1e6), vx_pk_mv=float(np.abs(win).max() * 1e3),
                  vx_rms_uv_windows=[min(rms_w) * 1e6, float(np.mean(rms_w)) * 1e6, max(rms_w) * 1e6], vx_pk_mv_all=float(np.abs(vx[i0 * nsub:]).max() * 1e3),
                  o1_mv=[float(-x1.max() * 1e3), float(-x1.min() * 1e3)], a1=die.a1, dyn=dyn, clocks=nclk, mean_code=float(codes[i0:].mean()))
         t = ref.get(LOOP_TAG.get(tag, tag))
         if t is not None:
-            o["transistor"] = dict(vx_rms_uv=t["fit"]["i1_rms_uv"], vx_pk_mv=t["fit"]["i1_pk_mv"], o1_mv=t["fit"]["o1_mv"])
-        out[tag] = o
-        print(f"{tag:16s} stepped loop = simulate_n: {'yes' if same else 'NO'}; virtual ground {o['vx_rms_uv']:.1f} uV rms (82-clock windows {o['vx_rms_uv_windows'][0]:.1f}..{o['vx_rms_uv_windows'][2]:.1f}, "
-              f"mean {o['vx_rms_uv_windows'][1]:.1f}), peak {o['vx_pk_mv']:.3f} mV (all {o['vx_pk_mv_all']:.3f}); O1 {o['o1_mv'][0]:.1f}..{o['o1_mv'][1]:.1f} mV"
+            o["transistor"] = dict(vx_rms_uv=t["fit"]["i1_rms_uv"], vx_pk_mv=t["fit"]["i1_pk_mv"], o1_mv=t["fit"]["o1_mv"], dac1_level=t["fit"]["dac1_level"],
+                                   dac1_phase_deg=t["fit"]["phase_deg"])
+        out[tag + sfx()] = o | dict(dac2=DAC2)
+        print(f"{tag + sfx():28s} stepped loop = simulate_n: {'yes' if same else 'NO'}; virtual ground {o['vx_rms_uv']:.1f} uV rms (82-clock windows {o['vx_rms_uv_windows'][0]:.1f}..{o['vx_rms_uv_windows'][2]:.1f}, "
+              f"mean {o['vx_rms_uv_windows'][1]:.1f}), peak {o['vx_pk_mv']:.3f} mV (all {o['vx_pk_mv_all']:.3f}); O1 {o['o1_mv'][0]:.1f}..{o['o1_mv'][1]:.1f} mV; "
+              f"DAC1 level {o['dac1_level']:.4f}, phase {o['dac1_phase_deg']:+.2f} deg"
               + (f" | transistor run: {t['fit']['i1_rms_uv']:.1f} uV rms, {t['fit']['i1_pk_mv']:.3f} mV pk, O1 {t['fit']['o1_mv'][0]:.1f}..{t['fit']['o1_mv'][1]:.1f} mV" if t else ""), flush=True)
     path = os.path.join(OUT, "ota1_bw_loop.json")
     old = json.load(open(path)) if os.path.exists(path) else {}
@@ -538,6 +558,7 @@ def run_enob(tags, repeat=8):
         def dies(j, k=k_a, dyn=dyn):
             d = orig["dies"](j)
             d[0].a1 *= k
+            d[0].k_rd2 /= DAC2
             d[0].dyn = dyn
             return d
 
@@ -549,6 +570,7 @@ def run_enob(tags, repeat=8):
             return nl1, nl2, [x + " (OTA1: supply_r.py static)" for x in used]
         B.corner_dies, E.N_ADC, E.O.loop_nl = dies, {k: v * k_n for k, v in orig["noise"].items()}, loop_nl
         B.Die.coeffs, B.simulate = coeffs_dyn, simulate_n
+        base_tag, tag = tag, tag + sfx()
         E.OUT = os.path.join(OUT, "enob_" + tag)
         argv, sys.argv = sys.argv, ["enob_sine.py", "--quick", "--repeat", str(repeat), "--ota-nl"]
         try:
@@ -561,7 +583,7 @@ def run_enob(tags, repeat=8):
         nl = [x for x in rows if x["label"] == "typical, no noise"]
         ok = [x for x in rec if x.get("enob") is not None and np.isfinite(x.get("sinad", np.nan))]
         mm = ct_matrix(elements(typical_die_with(k_a, dyn)), dyn)
-        res[tag] = dict(base=base, a1_ratio=k_a, adc_noise_ratio=k_n, dyn=dyn, records=len(rec), runaway=len(rec) - len(ok),
+        res[tag] = dict(base=base, dac2=DAC2, a1_ratio=k_a, adc_noise_ratio=k_n, dyn=dyn, records=len(rec), runaway=len(rec) - len(ok),
                         enob=[x["enob"] for x in ok], enob_mean=float(np.mean([x["enob"] for x in ok])) if ok else None,
                         enob_sigma=float(np.std([x["enob"] for x in ok], ddof=1)) if len(ok) > 1 else 0.0, enob_worst=float(min(x["enob"] for x in ok)) if ok else None,
                         thd_mean=float(np.mean([x["thd"] for x in ok])) if ok else None, noiseless_enob=nl[0].get("enob") if nl else None,
@@ -598,7 +620,10 @@ def main():
     ap.add_argument("--repeat", type=int, default=8)
     ap.add_argument("--cases", nargs="+", default=list(CASES), help="the cases; enob also takes " + ", ".join(SPECIAL))
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--dac2", type=float, default=1.0, help="DAC2's full-scale current against the model's (loop, enob); the result's tag gets _dac2x<value>")
     a = ap.parse_args()
+    global DAC2
+    DAC2 = a.dac2
     os.makedirs(OUT, exist_ok=True)
     if a.cmd == "ac":
         return run_ac(a.cases, a.force)

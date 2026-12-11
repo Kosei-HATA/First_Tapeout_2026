@@ -471,7 +471,7 @@ PEX = [
     (T + "pex/supply_r_bias_tables.py", "supply_r_bias.py の結果のファイルから、FGS の監査の報告書の 4.9 節の表を書き出す（12/12）"),
     (T + "pex/ota1_bw.py", "OTA1 の帯域を入れた ADC のループの模型と、その模型でのサイン波の試験（FGS の監査、12/12）"),
     (T + "pex/supply_r_chop.py", "ブースターの幹の抵抗を入れた、チョッパを動かした AFE の過渡（リップル。FGS の監査、12/12）"),
-    (T + "pex/supply_r_quant.py", "量子化器の DVDD に抵抗を入れた静的なしきい値（FGS の監査、12/12）"),
+    (T + "pex/supply_r_quant.py", "量子化器の DVDD に抵抗を入れた静的なしきい値と、バイアスのブロックが出す DAC2 の基準と量子化器のバイアスの電流の DC の実行（FGS の監査、12/12）"),
     (T + "pex/adc_spike", "VER-07 の診断（ss のブランキング明けのスパイクと ADC）"),
 ]
 DIGTEST = [

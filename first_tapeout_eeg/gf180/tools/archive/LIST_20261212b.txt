@@ -1,0 +1,9 @@
+# 12/12: finished output of the eighth round of the FGS audit (item B6: the bias block's supply networks with OTA1 and
+# the AFE, the loop model with OTA1's bandwidth and the sine tests, the chopped AFE transients, the quantizer with
+# resistance in its DVDD, the two loop transients, the DC runs of the bias block). Internal disk at 28 GiB free
+# before the move.
+gf180/tapeout/pex/runs/supply_r_bias
+gf180/tapeout/pex/runs/supply_r_bias_stale_noblp
+gf180/tapeout/pex/runs/ota1_bw
+gf180/tapeout/pex/runs/supply_r_chop
+gf180/tapeout/pex/runs/supply_r_quant

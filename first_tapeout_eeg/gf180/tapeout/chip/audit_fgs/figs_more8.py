@@ -319,9 +319,18 @@ def fig20(bw, out):
     loop = json.load(open(os.path.join(bw, "ota1_bw_loop.json")))
     enob = json.load(open(os.path.join(bw, "ota1_bw_enob.json")))
     cases = [c for c in BW_CASES if c[0] in fit]
+    # the complete cases with DAC2's current as the bias block's networks make it (ota1_bw.py --dac2), when they are there
+    k2 = {}
+    for tag in ("full_nominal", "full_high_gbulk"):
+        ks = sorted(float(k[len(tag) + 6:]) for k in enob if k.startswith(tag + "_dac2x") and k in loop)
+        ks = [k for k in ks if 1.0 < k < 1.2]
+        if ks:
+            k2[tag] = ks[0]
+    lk = lambda tag: f"{tag}_dac2x{k2[tag]:g}" if tag in k2 else tag  # noqa: E731
+    short = dict(BW_SHORT) | {t: BW_SHORT[t] + f",\nDAC2 x {k:g}" for t, k in k2.items()}
     fu = {c[0]: np.mean([fit[c[0]][ph]["bench"]["T_ugf_hz"] for ph in "AB"]) / 1e6 for c in cases}
     have = [c for c in cases if c[0] in enob]
-    em = {c[0]: enob[c[0]]["enob_mean"] for c in have}
+    em = {c[0]: enob[lk(c[0])]["enob_mean"] for c in have}
     sweep = sorted(((float(k[6:]), v) for k, v in enob.items() if k.startswith("gm_div") and k != "gm_div1"), key=lambda t: t[0])
     ref = enob["gm_div1"]                                   # the sweep's own record at the fitted gm
     rec0 = ref["enob"][0]
@@ -335,7 +344,8 @@ def fig20(bw, out):
                  f"{max(int(d) for d, v in sweep if not v['runaway'] and (resp is None or d < resp))}" + (f"; at gm / {resp} the loop runs away" if resp else ""),
                  x=0.01, ha="left", fontsize=12, fontweight="medium")
     fig.supxlabel("OTA1 bench of adc_block_mc.py (typical, 27 C, 3.3 V) with the networks of supply_ladder.py and supply_ladder_bias.py; loop model: adc_beh_mc's two-state loop with three more states "
-                  "(ota1_bw.py); sine test: enob_sine.py --quick --ota-nl with OTA1's DC gain, noise and static nonlinearity of each case", x=0.995, ha="right", fontsize=8, color=MUTED)
+                  "(ota1_bw.py); sine test: enob_sine.py --quick --ota-nl with OTA1's DC gain, noise and static nonlinearity of each case"
+                  + (";\n(b), (c): the cases with the bias block's networks take DAC2's current as those networks make it (DC run of eeg_bias)" if k2 else ""), x=0.995, ha="right", fontsize=8, color=MUTED)
     # (a) the loop gain: bench and model
     axm, axp = fig.add_subplot(gs[0, 0]), fig.add_subplot(gs[1, 0])
     for tag, lab, col, mk in cases:
@@ -366,18 +376,18 @@ def fig20(bw, out):
     # (b) the virtual ground in the loop
     ax = fig.add_subplot(gs[:, 1])
     for i, (tag, lab, col, mk) in enumerate(cases):
-        if tag not in loop:
+        if lk(tag) not in loop:
             continue
-        w = loop[tag]["vx_rms_uv_windows"]
+        w = loop[lk(tag)]["vx_rms_uv_windows"]
         ax.plot([i - 0.12] * 2, [w[0], w[2]], color=col, lw=2, solid_capstyle="round")
         ax.plot(i - 0.12, w[1], mk, color=col, ms=7, mec="white", mew=0.8, zorder=3)
-        tr = loop[tag].get("transistor")
+        tr = loop[lk(tag)].get("transistor")
         if tr:
             ax.plot(i + 0.12, tr["vx_rms_uv"], mk, color=col, ms=7, mfc="white", mew=1.5, zorder=3)
             ax.annotate(f"{w[1]:.0f} / {tr['vx_rms_uv']:.0f}", (i, max(w[2], tr["vx_rms_uv"])), xytext=(0, 7), textcoords="offset points", ha="center", fontsize=8, color=INK2)
         else:
             ax.annotate(f"{w[1]:.0f} / -", (i, w[2]), xytext=(0, 7), textcoords="offset points", ha="center", fontsize=8, color=INK2)
-    ax.set_xticks(range(len(cases)), [BW_SHORT[c[0]] for c in cases], fontsize=7.5)
+    ax.set_xticks(range(len(cases)), [short[c[0]] for c in cases], fontsize=7.5)
     ax.set_xlim(-0.5, len(cases) - 0.5)
     ax.set_ylim(0, 260)
     ax.set_ylabel("uV rms, differential, 20 kHz 0.28 V pk input")
@@ -389,13 +399,13 @@ def fig20(bw, out):
     ax = fig.add_subplot(gs[:, 2])
     xl = [("ideal", "fast OTA\n(two-state\nresult)", MUTED, "o")] + have
     for i, (tag, lab, col, mk) in enumerate(xl):
-        e = enob[tag]["enob"]
+        e = enob[lk(tag)]["enob"]
         ax.plot([i] * len(e), e, ".", color=col, ms=5, alpha=0.55, zorder=2)
-        ax.plot(i, enob[tag]["enob_mean"], mk, color=col, ms=8, mec="white", mew=0.8, zorder=3)
-        ax.annotate(f"{enob[tag]['enob_mean']:.4f}", (i, enob[tag]["enob_mean"]), xytext=(9, -3), textcoords="offset points", fontsize=8, color=INK2)
+        ax.plot(i, enob[lk(tag)]["enob_mean"], mk, color=col, ms=8, mec="white", mew=0.8, zorder=3)
+        ax.annotate(f"{enob[lk(tag)]['enob_mean']:.4f}", (i, enob[lk(tag)]["enob_mean"]), xytext=(9, -3), textcoords="offset points", fontsize=8, color=INK2)
     ax.axhline(16.5, color=INK2, lw=0.8, ls=(0, (4, 3)))
     ax.text(len(xl) - 0.55, 16.503, "target 16.5 bit", ha="right", fontsize=8, color=INK2)
-    ax.set_xticks(range(len(xl)), [BW_SHORT[c[0]] for c in xl], fontsize=7.5)
+    ax.set_xticks(range(len(xl)), [short[c[0]] for c in xl], fontsize=7.5)
     ax.set_xlim(-0.5, len(xl) - 0.1)
     ax.set_ylim(16.48, 16.66)
     ax.set_ylabel("bit (ENOB from the SINAD of DATA; dots: records, marker: mean)")
@@ -414,7 +424,10 @@ def fig20(bw, out):
             ax.annotate(f"gm / {d:g}\n{y:.4f}", (x, y), xytext=(0, 9 if int(np.log10(d) * 2) % 2 == 0 else -22), textcoords="offset points", ha="center", fontsize=8, color=INK2)
         else:
             ax.plot(x, 16.55, "x", color="#be185d", ms=9, mew=2, zorder=4)
-            ax.annotate(f"gm / {d:g}:\nthe loop runs away\n(no ENOB)", (x, 16.55), xytext=(9, 0), textcoords="offset points", ha="left", va="center", fontsize=8, color="#be185d")
+    away = [(x, d) for x, y, (d, v) in zip(xs[1:], ys[1:], sweep) if not np.isfinite(y)]
+    if away:
+        ax.annotate(", ".join(f"gm / {d:g}" for _, d in away) + ":\nthe loop runs away (no ENOB)", (max(x for x, _ in away), 16.55), xytext=(-20, 14), textcoords="offset points",
+                    ha="left", va="bottom", fontsize=8, color="#be185d")
     ax.axvspan(min(fu.values()), max(fu.values()), color="#e0e7ff", zorder=0)
     ax.text(np.sqrt(min(fu.values()) * max(fu.values())), 0.30, "all cases\nwith networks", ha="center", va="top", fontsize=8, color=NOM, transform=ax.get_xaxis_transform())
     ax.axvline(1.024, color=MUTED, lw=0.8, ls=(0, (4, 3)))
@@ -449,17 +462,23 @@ def fig21(cdir, qjson, out):
     pps = [ch[n]["pp_all"] * 1e3 for n, _, _ in lng]
     qb = next(r for r in q if r["case"] == "typical" and r["bias"] == "bench" and r["rq"] == 0)
     real = [r for r in q if r["rq"] <= 45 and r is not qb and "against" in r]
-    fig = plt.figure(figsize=(19.5, 7.4), layout="constrained")
-    gs = fig.add_gridspec(1, 4, width_ratios=[1.25, 1.05, 1.25, 0.95])
-    fig.suptitle(f"Chopped AFE (128 kHz, 0 V in) kept on until its DC path has settled: the square wave at the output ends at {e0['square'] * 1e3:+.3f} mV amplitude without supply resistance and at "
-                 f"{min(oth):+.3f} to {max(oth):+.3f} mV with the bias block's networks and the booster trunks; the mean stays at {e0['mean'] * 1e3:+.4f} mV, the ripple outside the blanking windows (0.1-1.5 ms) is "
-                 f"{pps[0]:.2f} mV p-p without and {min(pps[1:]):.2f}-{max(pps[1:]):.2f} mV p-p with them (guide 4 mV).\n"
-                 f"Quantizer with a resistor in its whole DVDD (15 and 45 ohm cover the vias; 200 ohm is a sensitivity point) and with the bias block's networks: "
-                 f"{'no threshold moves by more than the ramp step (0.2 mV)' if max(r['against']['max_mv'] for r in real) <= 0.2001 else 'largest threshold shift ' + format(max(r['against']['max_mv'] for r in real), '.2f') + ' mV'}"
-                 f" up to 45 ohm; thermometer bubbles: {sum(r['bubble_strobes'] for r in real)}",
+    sens = sorted((r for r in q if r["rq"] > 45 and "against" in r), key=lambda r: r["rq"])
+    fig = plt.figure(figsize=(21.5, 8.0), layout="constrained")
+    gs = fig.add_gridspec(1, 4, width_ratios=[1.15, 1.0, 1.15, 1.45])
+    shift = max(r["against"]["max_mv"] for r in real)
+    fig.suptitle(f"Chopped AFE (128 kHz, 0 V in) run until its DC path has settled: the square wave at the output ends at {e0['square'] * 1e3:+.3f} mV amplitude without supply resistance and at "
+                 f"{' / '.join(format(v, '+.3f') for v in oth)} mV with the bias block's networks and the booster trunks;\n"
+                 f"the mean stays at {e0['mean'] * 1e3:+.4f} mV; the ripple outside the blanking windows (0.1-1.5 ms) is {pps[0]:.2f} mV p-p without and "
+                 f"{' / '.join(format(v, '.2f') for v in pps[1:])} mV p-p with them (guide 4 mV p-p; it is set by the spikes after the output chopper closes).\n"
+                 f"Quantizer with a resistor in its whole DVDD (15 / 45 ohm: one / three vias at the high value) and with the bias block's networks: "
+                 f"{'no threshold moves by more than the ramp step (0.2 mV)' if shift <= 0.2001 else 'largest threshold shift ' + format(shift, '.2f') + ' mV'}"
+                 f" up to 45 ohm, thermometer bubbles: {sum(r['bubble_strobes'] for r in real)}"
+                 + (f";\nsensitivity points {sens[0]['rq']:g} to {sens[-1]['rq']:g} ohm: at most {max(r['against']['differing'] for r in sens)} of 31 thresholds moved, by at most "
+                    f"{max(r['against']['max_mv'] for r in sens):.1f} mV, {sum(r['bubble_strobes'] for r in sens)} bubbles (no point found where the thresholds respond)" if sens else ""),
                  x=0.01, ha="left", fontsize=12, fontweight="medium")
-    fig.supxlabel("(a), (b): pex_afe.py's chopped transient (afe_top r13 extracted, ideal bias sources set to the bias block's currents of each case, typical, 27 C; a labeled diagnostic) with the trunks of supply_ladder.py; "
-                  "(c), (d): adc_block_mc.py's static threshold bench (eeg_quantizer and eeg_bias extracted, ramp +-60 mV, 600 strobes at 0.2 mV, 27 C)", x=0.995, ha="right", fontsize=8, color=MUTED)
+    fig.supxlabel("(a), (b): pex_afe.py's chopped transient (afe_top r13 extracted, ideal bias sources set to the bias block's currents of each case, typical, 27 C; a labeled diagnostic) with the trunks of supply_ladder.py\n"
+                  "(c), (d): adc_block_mc.py's static threshold bench (eeg_quantizer and eeg_bias extracted, ramp +-60 mV, 600 strobes at 0.2 mV, 27 C); shifts against the bench at the same corner without resistance",
+                  x=0.995, ha="right", fontsize=8, color=MUTED)
     # (a) two chopper periods at the end of the long runs
     ax = fig.add_subplot(gs[0])
     for n, lab, col in lng:
@@ -485,7 +504,7 @@ def fig21(cdir, qjson, out):
         h = np.load(os.path.join(cdir, n, "history.npy"))
         tm = (h[0] + 0.5 / 128e3) * 1e3
         ax.plot(tm, (h[1] - h[2]) / 2 * 1e3, color=col, lw=1.8 if col != NONE else 2.2, label=lab, zorder=3)
-        ax.annotate(f"{ch[n]['end']['square'] * 1e3:+.3f}", (tm[-1], (h[1][-1] - h[2][-1]) / 2 * 1e3), xytext=(4, 0), textcoords="offset points", va="center", fontsize=8, color=col)
+        ax.annotate(f"{ch[n]['end']['square'] * 1e3:+.3f}", (tm[-1], (h[1][-1] - h[2][-1]) / 2 * 1e3), xytext=(4, {NONE: 0, NOM: 6, HIGH: -6}[col]), textcoords="offset points", va="center", fontsize=8, color=INK2)
     for n, mk in (("chop_none_map_+0mV", "o"), ("chop_nominal_map_+0mV", "s"), ("chop_high_map_+0mV", "^"), ("chop_nominal_net_nominal_+0mV", "s"), ("chop_high_net_high_+0mV", "^")):
         if n in ch:
             r = ch[n]
@@ -493,7 +512,7 @@ def fig21(cdir, qjson, out):
             ax.plot(0.1 + 6 / 128, r["square"] * 1e3, mk, color=col, ms=6.5, mfc="white" if "_map_" in n and r["r"] != "none" else col, mec=col, mew=1.2, zorder=4)
     ax.axvspan(0.1, 0.1 + 12 / 128, color="#f1f5f9", zorder=0)
     ax.axhline(0, color=MUTED, lw=0.7)
-    ax.set_xlim(0, 1.62)
+    ax.set_xlim(0, 1.72)
     ax.set_xlabel("time (ms)")
     ax.set_ylabel("mV at the AFE output")
     ax.set_title("(b) Square-wave amplitude, period by period: half the difference\nof the two phases' held levels (markers: the 0.1-0.19 ms window;\nhollow: trunks alone)")
@@ -503,41 +522,48 @@ def fig21(cdir, qjson, out):
     base = {r["case"]: r for r in q if r["bias"] == "bench" and r["rq"] == 0}
     sty = {("bench", 15.0): ("DVDD 15 ohm", NOM, "s"), ("bench", 45.0): ("DVDD 45 ohm", HIGH, "^"), ("bench", 200.0): ("DVDD 200 ohm (sensitivity)", "#be185d", "v"),
            ("none", 0.0): ("bias block in the chip's state, no networks", NONE, "o"), ("nominal", 0.0): ("bias networks, nominal", "#0f766e", "D"),
-           ("high", 0.0): ("bias networks, high", "#7c3aed", "P"), ("high", 45.0): ("bias networks high and DVDD 45 ohm", INK, "X")}
+           ("high", 0.0): ("bias networks, high", "#7c3aed", "P"), ("high", 45.0): ("bias networks high and DVDD 45 ohm", INK, "X"),
+           ("bench", 1000.0): ("DVDD 1 kohm (sensitivity)", "#a16207", "<"), ("bench", 3000.0): ("DVDD 3 kohm (sensitivity)", "#525252", ">")}
+    CLIP = 2.0
     k = np.arange(31)
     for r in q:
         if r["case"] != "typical" or (r["bias"], r["rq"]) not in sty:
             continue
         lab, col, mk = sty[(r["bias"], r["rq"])]
-        d = (np.array(r["thr_v"]) - np.array(qb["thr_v"])) * 1e3
-        ax.plot(k, d, mk, color=col, ms=6, mec="white", mew=0.6, ls="-", lw=0.6, label=lab, alpha=0.9)
+        d = (np.array(r["thr_v"], float) - np.array(qb["thr_v"], float)) * 1e3
+        far = ~np.isfinite(d) | (np.abs(d) > CLIP)
+        if far.any():
+            lab += f" ({int(far.sum())} beyond +-{CLIP:g} mV or lost)"
+        ax.plot(k, np.where(far, np.nan, d), mk, color=col, ms=6, mec="white", mew=0.6, ls="-", lw=0.6, label=lab, alpha=0.9)
+        ax.plot(k[far], np.where(np.nan_to_num(d[far], nan=CLIP) > 0, CLIP, -CLIP), mk, color=col, ms=6, mfc="none", mew=1.0, ls="none")
     ax.axhspan(-0.2, 0.2, color="#f1f5f9", zorder=0)
     ax.text(30.3, 0.21, "ramp step 0.2 mV", ha="right", va="bottom", fontsize=8, color=INK2)
     ax.set_xlabel("comparator (0-30)")
     ax.set_ylabel("mV against the bench without resistance (thresholds are 3.1 mV apart)")
     ax.set_title("(c) Shift of the 31 thresholds, typical")
-    ax.legend(loc="upper left", fontsize=7.5, ncols=2)
-    lim = max(1.0, max(abs(y) for ln in ax.lines for y in ln.get_ydata() if np.isfinite(y)) * 1.25)
-    ax.set_ylim(-lim, lim * 1.5)
+    ax.legend(loc="upper left", fontsize=7.5, ncols=1)
+    lim = max(1.0, max(abs(y) for ln in ax.lines for y in ln.get_ydata() if np.isfinite(y)) * 1.15)
+    ax.set_ylim(-lim, lim * 2.3)
     # (d) the numbers per run
     ax = fig.add_subplot(gs[3])
     ax.axis("off")
-    rows_ = [("corner, bias, DVDD R", "IQ\n(uA)", "I(AVDD)\n(mA)", "I(DVDD)\navg (uA)", "lowest\nDVDD (V)", "shift max\n(mV)", "bubbles")]
+    rows_ = [("corner, bias, R (ohm)", "IQ\n(uA)", "I(AVDD)\n(mA)", "I(DVDD)\navg (uA)", "I(DVDD)\npeak (mA)", "lowest\nDVDD (V)", "moved\n(of 31)", "max shift\n(mV)", "bubbles")]
     name = {"bench": "bench", "none": "chip state", "nominal": "networks nom.", "high": "networks high"}
     for r in sorted(q, key=lambda r: (r["case"] != "typical", r["case"], ["bench", "none", "nominal", "high"].index(r["bias"]), r["rq"])):
         ag = r.get("against")
-        rows_.append((f"{r['case']}, {name[r['bias']]}, {r['rq']:g}", f"{r['iq_a'] * 1e6:.2f}", f"{r['iavdd_a'] * 1e3:.3f}", f"{r['idvdd_a'] * 1e6:.1f}", f"{r['vdq_min']:.3f}",
-                      f"{ag['max_mv']:.2f}" if ag and ag["base"] != r["job"] else "-", str(r["bubble_strobes"])))
-    tb = ax.table(cellText=rows_, loc="upper center", cellLoc="left", colWidths=[0.36, 0.1, 0.12, 0.12, 0.11, 0.11, 0.1])
+        own = not ag or ag["base"] == r["job"]
+        rows_.append((f"{r['case']}, {name[r['bias']]}, {r['rq']:g}", f"{r['iq_a'] * 1e6:.2f}", f"{r['iavdd_a'] * 1e3:.3f}", f"{r['idvdd_a'] * 1e6:.1f}", f"{r['idvdd_pk_a'] * 1e3:.1f}", f"{r['vdq_min']:.3f}",
+                      "record" if own and r.get("record_reproduced") else "-" if own else str(ag["differing"]), "-" if own else f"{ag['max_mv']:.2f}", str(r["bubble_strobes"])))
+    tb = ax.table(cellText=rows_, loc="upper center", cellLoc="left", colWidths=[0.30, 0.08, 0.095, 0.095, 0.095, 0.09, 0.085, 0.09, 0.08])
     tb.auto_set_font_size(False)
-    tb.set_fontsize(7.2)
-    tb.scale(1, 1.55)
+    tb.set_fontsize(8)
+    tb.scale(1, 1.7)
     for (rr, cc), cell in tb.get_celld().items():
         cell.set_edgecolor("#e2e8f0")
         if rr == 0:
             cell.set_height(cell.get_height() * 1.6)
             cell.set_text_props(color=INK, fontweight="medium")
-    ax.set_title("(d) Quantizer bench, every run (shift against the bench\nat the same corner without resistance, or its record)")
+    ax.set_title("(d) Quantizer bench, every run ('record': the bench's own record reproduced;\nmoved: thresholds that differ from the bench at the same corner without resistance)")
     p = os.path.join(out, "gf180_fgs_21_chopper_ripple_quantizer.png")
     fig.savefig(p)
     print("wrote", p)
@@ -569,17 +595,36 @@ def fig22(r7dir, bdir, out):
         data[tag] = (a[:, 0], a[:, 1::2])
     full = [t for t in runs if t.startswith("full")]
     f0 = loop["none"]["fit"]
-    head = [f"{lab[t][0]}: ADC supply current {loop[t]['fit']['iavdd_mean_ma']:.2f} mA, fitted DAC1 level {loop[t]['fit']['dac1_level']:.4f}, residual {loop[t]['fit']['residual']:.4f} rms, "
-            f"summing node {loop[t]['fit']['i1_rms_uv']:.0f} uV rms" for t in runs if t != "none"]
-    sums = [f"{'equal' if round(loop[t]['mean_level'] * loop[t]['clocks']) == round(loop[t]['mean_level_none'] * loop[t]['clocks']) else 'different by ' + str(abs(round(loop[t]['mean_level'] * loop[t]['clocks']) - round(loop[t]['mean_level_none'] * loop[t]['clocks'])))}"
-            for t in full if "mean_level" in loop[t]]
-    fig = plt.figure(figsize=(19.5, 7.3), layout="constrained")
-    gs = fig.add_gridspec(1, 4, width_ratios=[1.25, 1.25, 1.25, 1.15])
-    fig.suptitle("The extracted ADC loop with the bias block's supply networks (both rails) and OTA1's networks: it runs to the end and tracks the input as without them; the sum of the 82 DAC1 levels is "
-                 + ", ".join(sums) + f" (without: ADC supply current {f0['iavdd_mean_ma']:.2f} mA, DAC1 level {f0['dac1_level']:.4f}, residual {f0['residual']:.4f} rms, "
-                 f"summing node {f0['i1_rms_uv']:.0f} uV rms).\n" + "\n".join(head), x=0.01, ha="left", fontsize=12, fontweight="medium")
+    tot = {t: round(loop[t]["mean_level"] * loop[t]["clocks"]) for t in full if "mean_level" in loop[t]}
+    tot0 = round(loop[full[0]]["mean_level_none"] * loop[full[0]]["clocks"]) if full and "mean_level_none" in loop[full[0]] else None
+    # the loop model (ota1_bw.py loop) and the DAC2 references at DC (supply_r_quant.py dc), when they are there
+    pex = os.path.dirname(os.path.abspath(r7dir))
+    mj = os.path.join(pex, "ota1_bw", "ota1_bw_loop.json")
+    dj = os.path.join(pex, "supply_r_quant", "dac2_dc.json")
+    model = json.load(open(mj)) if os.path.exists(mj) else {}
+    dc = [x for x in (json.load(open(dj)) if os.path.exists(dj) else []) if x["corner"] == "typical" and x["temp"] == 27 and x["bln_blp"] == "held" and x["hold"] == [0.8, 2.4]]
+    k2 = {"full_nominal": dc[0]["nominal_ratio"]["idn"], "full_high": dc[0]["high_ratio"]["idn"]} if dc else {}
+    mtag = {"none": "none", "ota_nominal": "ota_nominal", "ota_high": "ota_high_gbulk"}
+    for t, base in (("full_nominal", "full_nominal"), ("full_high", "full_high_gbulk")):
+        if t in k2:
+            mtag[t] = f"{base}_dac2x{round(k2[t], 3):g}"
+    mod = {t: model[m] for t, m in mtag.items() if m in model}
+    fig = plt.figure(figsize=(20.5, 7.6), layout="constrained")
+    gs = fig.add_gridspec(1, 4, width_ratios=[1.15, 1.15, 1.15, 1.6])
+    cur = ", ".join(f"{loop[t]['fit']['iavdd_mean_ma']:.2f} mA ({lab[t][0].split(', ')[-1]})" for t in full)
+    vx = ", ".join(f"{loop[t]['fit']['i1_rms_uv']:.0f}" for t in full)
+    line3 = ""
+    if "full_high" in loop and "full_high" in k2:
+        o = loop["full_high"]["fit"]["o1_pp_mv"] / f0["o1_pp_mv"]
+        line3 = (f"\nWith the high networks O1 swings x {o:.3f}: the bias block's networks raise DAC2's reference currents (DC run: x {k2['full_nominal']:.3f} nominal, x {k2['full_high']:.3f} high)"
+                 + (f"; the loop model with that DAC2 current gives x {(mod['full_high']['o1_mv'][1] - mod['full_high']['o1_mv'][0]) / (mod['none']['o1_mv'][1] - mod['none']['o1_mv'][0]):.3f}." if "full_high" in mod and "none" in mod else "."))
+    fig.suptitle("The extracted ADC loop with the bias block's supply networks (both rails) and OTA1's networks: both runs reach 100 us and track the input as without the networks.\n"
+                 f"ADC supply current {f0['iavdd_mean_ma']:.2f} mA without, {cur}; summing node {f0['i1_rms_uv']:.0f} uV rms without, {vx} uV rms"
+                 + (f"; sum of the 82 DAC1 levels {tot0} without, " + ", ".join(str(tot[t]) for t in full if t in tot) if tot0 is not None else "") + "." + line3,
+                 x=0.01, ha="left", fontsize=12, fontweight="medium")
     fig.supxlabel("adc_loop_mc.py's typical run of r12 (eeg_adc, eeg_bias, eeg_ref extracted, the chip's reference path, AVDD 3.245 V at the ADC; 20 kHz, 0.28 V pk, 100 us) with the networks on OTA1's "
-                  "devices and in eeg_bias (the chip's codes); window 20-100 us as tr_window.py; one short run per case, not a measure of in-band noise", x=0.995, ha="right", fontsize=8, color=MUTED)
+                  "devices and in eeg_bias (the chip's codes);\nwindow 20-100 us as tr_window.py; one short run per case, not a measure of in-band noise; model rows: ota1_bw.py loop (five states, the same stimulus)",
+                  x=0.995, ha="right", fontsize=8, color=MUTED)
     lw = lambda t: 2.0 if t == "none" else 1.2 if t.startswith("full") else 0.7  # noqa: E731
     ax = fig.add_subplot(gs[0])
     for tag, (t, c) in data.items():
@@ -587,7 +632,6 @@ def fig22(r7dir, bdir, out):
     ax.set_xlim(20, 100)
     ax.set_xlabel("time (us)")
     ax.set_title("(a) First integrator output O1P - O1N (mV)")
-    ax.legend(loc="upper right", fontsize=7.5)
     ax = fig.add_subplot(gs[1])
     for tag, (t, c) in data.items():
         ax.plot(t * 1e6, (c[:, 3] - c[:, 4]) * 1e3, color=lab[tag][1], lw=0.8 if tag != "none" else 1.4, zorder=1 if tag == "none" else 3 if tag.startswith("full") else 2)
@@ -598,14 +642,16 @@ def fig22(r7dir, bdir, out):
     ax.set_title("(b) Summing node I1P - I1N (mV), six clocks")
     ax = fig.add_subplot(gs[2])
     for tag, (t, c) in data.items():
-        ax.step(t * 1e6, np.rint((c[:, 9] + 0.5) * 31), where="post", color=lab[tag][1], lw=lw(tag), zorder=1 if tag == "none" else 3 if tag.startswith("full") else 2)
+        ax.step(t * 1e6, np.rint((c[:, 9] + 0.5) * 31), where="post", color=lab[tag][1], lw=lw(tag), label=lab[tag][0], zorder=1 if tag == "none" else 3 if tag.startswith("full") else 2)
     ax.set_xlim(20, 100)
-    ax.set_ylim(-0.5, 31.5)
+    ax.set_ylim(-8.5, 31.5)
+    ax.set_yticks(range(0, 31, 5))
     ax.set_xlabel("time (us)")
     ax.set_title("(c) DAC1 level (0-31)")
+    ax.legend(loc="lower center", fontsize=7.5, ncols=1)
     ax = fig.add_subplot(gs[3])
     ax.axis("off")
-    short = {"none": "without", "ota_nominal": "OTA1\nnominal", "full_nominal": "bias + OTA1\nnominal", "ota_high": "OTA1\nhigh", "full_high": "bias + OTA1\nhigh"}
+    short = {"none": "without", "ota_nominal": "OTA1,\nnominal", "full_nominal": "bias and\nOTA1,\nnominal", "ota_high": "OTA1,\nhigh", "full_high": "bias and\nOTA1,\nhigh"}
     rows_ = [("", *[short[t] for t in runs])]
     keys = (("loop gain", "loop_gain", "{:.4f}"), ("DAC1 level (x full scale)", "dac1_level", "{:.4f}"), ("residual (rms)", "residual", "{:.4f}"),
             ("O1 swing (mV pk-pk)", "o1_pp_mv", "{:.1f}"), ("O2 swing (mV pk-pk)", "o2_pp_mv", "{:.1f}"), ("summing node (uV rms)", "i1_rms_uv", "{:.0f}"),
@@ -613,17 +659,22 @@ def fig22(r7dir, bdir, out):
             ("codes at ideal thresholds", "agree", "{:.3f}"))
     for name, k, f in keys:
         rows_.append((name, *[f.format(loop[t]["fit"][k]) if k in loop[t].get("fit", {}) else "-" for t in runs]))
-    rows_.append(("clocks with another DAC1 level", *["-" if t == "none" else f"{loop[t]['clocks_with_a_different_dac1_level']} of {loop[t]['clocks']}" for t in runs]))
+    rows_.append(("clocks, different DAC1 level", *["-" if t == "none" else f"{loop[t]['clocks_with_a_different_dac1_level']} of {loop[t]['clocks']}" for t in runs]))
     rows_.append(("sum of the 82 levels", *[str(round(loop[t]["mean_level_none" if t == "none" else "mean_level"] * loop[t]["clocks"])) if "mean_level" in loop[t] or t == "none" and "mean_level_none" in loop[t]
                                             else str(round(loop[full[0]]["mean_level_none"] * loop[full[0]]["clocks"])) if t == "none" and full else "-" for t in runs]))
-    tb = ax.table(cellText=rows_, loc="center", cellLoc="left", colWidths=[0.36] + [0.64 / len(runs)] * len(runs))
+    if k2:
+        rows_.append(("DAC2 reference current (DC, x without)", *[f"{k2[t]:.3f}" if t in k2 else "1" for t in runs]))
+    if mod:
+        rows_.append(("model: summing node (uV rms)", *[f"{mod[t]['vx_rms_uv']:.0f}" if t in mod else "-" for t in runs]))
+        rows_.append(("model: O1 swing (mV pk-pk)", *[f"{mod[t]['o1_mv'][1] - mod[t]['o1_mv'][0]:.1f}" if t in mod else "-" for t in runs]))
+    tb = ax.table(cellText=rows_, loc="center", cellLoc="left", colWidths=[0.40] + [0.60 / len(runs)] * len(runs))
     tb.auto_set_font_size(False)
-    tb.set_fontsize(7.5)
-    tb.scale(1, 1.75)
+    tb.set_fontsize(8)
+    tb.scale(1, 1.7)
     for (r, c), cell in tb.get_celld().items():
         cell.set_edgecolor("#e2e8f0")
         if r == 0:
-            cell.set_height(cell.get_height() * 1.5)
+            cell.set_height(cell.get_height() * 2.1)
             cell.set_text_props(color=INK, fontweight="medium")
     ax.set_title("(d) Sine fit and levels over 20-100 us")
     p = os.path.join(out, "gf180_fgs_22_adc_loop_bias_networks.png")

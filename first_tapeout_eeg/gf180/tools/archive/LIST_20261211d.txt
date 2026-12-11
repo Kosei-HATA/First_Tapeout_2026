@@ -1,0 +1,4 @@
+# 12/11 (fourth list): finished output of the sixth round of the FGS audit (the copy of the flow's checked layout and the
+# run of the antenna deck with its limits at one tenth). Internal disk at 34 GiB free before the move.
+gf180/tapeout/layout/runs/audit_fgs_20261209/antenna_scaled_in
+gf180/tapeout/layout/runs/audit_fgs_20261209/antenna_scaled

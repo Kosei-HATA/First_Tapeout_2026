@@ -7,12 +7,13 @@ usage: gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_round9_tables.p
 """
 import json
 import os
+import re
 import sys
 
 import numpy as np
 
 PEX = sys.argv[1]
-WANT = sys.argv[2:] or ["start", "startdc", "sb", "temp", "chop", "qtree", "pads", "em"]
+WANT = sys.argv[2:] or ["start", "startdc", "sb", "sbtr", "sbprobe", "sbmc", "temp", "chop", "qtree", "qdelay", "qlater", "pads", "em"]
 RUNS = os.path.join(PEX, "runs")
 CORNERS = ("typical", "ss", "ff", "fs", "sf")
 V3 = (("none", "none", "local"), ("nominal", "nominal", "local"), ("high", "high", "global"))      # bias networks, OTA1 / trunk networks, bulks
@@ -109,7 +110,7 @@ def startdc():
     rat = {k: rng((r[k] for r in rows), "{:.3f}") for k in ("igp_3v0_ratio", "igp_2v7_ratio", "igp_3v6_ratio")}
     print(f"\nまとめ：電流が 3.3 V の値の半分に届く AVDD は、網なし {half['none']} V、標準 {half['nominal']} V、高い側 {half['high']} V。"
           f"下りと上りの差の最大は {max(r['updown_max_rel'] for r in rows) * 100:.4f} %。"
-          f"3.0 V での比は {rat['igp_3v0_ratio']}、2.7 V での比は {rat['igp_2v7_ratio']}、3.6 V での比は {rat['igp_3v6_ratio']}")
+          f"3.0 V での比は {rat['igp_3v0_ratio']}、2.7 V での比は {rat['igp_2v7_ratio']}、3.6 V での比は {rat['igp_3v6_ratio']}（上の端の値は、起動の節点が持ち上がる 1 本の値。4.10.10 節）")
 
 
 # ---------------------------------------------------------------------------------- the start-up node at high AVDD
@@ -165,22 +166,123 @@ def sb():
           f"3.6 V までに SB が {knee:g} V を超える掃引：" + ("、".join(f"{r['corner']}・{r['temp']:g} °C・{NAME.get(r['bias'], '−40 °C の抵抗')}（{r['sb_knee_v']:.3f} V から）"
                                                        for r in sorted(rows, key=lambda r: r["sb_knee_v"] or 9) if r["sb_knee_v"] is not None) or "なし")
           + f"。基準の電流の直線からのずれは、3.465 V で {rng((r['igp_dev_3v465'] * 100 for r in rows), '{:+.2f}')} %、3.6 V で {rng((r['igp_dev_3v6'] * 100 for r in rows), '{:+.2f}')} %")
-    tr = load("supply_r_start_sb", "supply_r_start.json")
+
+
+cname = lambda b: NAME.get(b, "−40 °C の抵抗（高い側 × 0.78）")  # noqa: E731
+
+
+def sbtr():
+    """the power-on transients on the chip's deck at -40 C (sets coldtop, overtop, coldtopmc)"""
+    # the report lists a folder under every set that holds its condition (ff, 3.465 V, -40 C is also in the temp set)
+    tr = [r for r in load("supply_r_start_sb", "supply_r_start.json") if r["set"] in ("coldtop", "overtop", "coldtopmc")]
+    assert len({r["run"] for r in tr}) == len(tr)
     if tr:
         assert all(r["done"] for r in tr), [r["run"] for r in tr if not r["done"]]
-        print(f"\nチップの段の起動の台（電源の立ち上がりからの過渡、−40 °C、立ち上げ 1 ms）：{len(tr)} 本、全て最後まで進んだ\n")
+        cr, mc = [r for r in tr if r.get("mc") is None], [r for r in tr if r.get("mc") is not None]
+        print(f"\nチップの段の起動の台（電源の立ち上がりからの過渡、−40 °C、立ち上げ 1 ms）：コーナーの {len(cr)} 本と Monte Carlo の {len(mc)} 本、全て最後まで進んだ\n")
         print("| コーナー | 電源（V） | 網 | 起動の枝が離れる時刻（ms） | 終わりの SB（mV） | 基準の電流（µA）と網なしに対する比 | VBN（mV）と比 | VBN が 1 % 以内になる時刻（ms） | チップの AVDD の電流（mA） |")
         print("|---|---|---|---:|---:|---|---|---:|---:|")
         order = {"none": 0, "nominal": 1, "cold": 2, "high": 3}
-        for r in sorted(tr, key=lambda r: (r["vdd"], CORNERS.index(r["corner"]), order[r["variant"]])):
+        for r in sorted(cr, key=lambda r: (r["vdd"], CORNERS.index(r["corner"]), order[r["variant"]])):
             vs = r.get("vs_none", {})
-            print(f"| {r['corner']} | {r['vdd']:g}{'（範囲の外）' if r['vdd'] > 3.47 else ''} | {NAME.get(r['variant'], '−40 °C の抵抗（高い側 × 0.78）')} | {r['t_sb_off_ms']:.3f} | {r['sb_end_mv']:.0f} | "
+            print(f"| {r['corner']} | {r['vdd']:g}{'（範囲の外）' if r['vdd'] > 3.47 else ''} | {cname(r['variant'])} | {r['t_sb_off_ms']:.3f} | {r['sb_end_mv']:.0f} | "
                   f"{r['i_gp_ua']:.2f}" + (f"、{vs['i_gp_ua']:.3f} 倍" if vs else "") + f" | {r['vbn_afe_mv']:.1f}" + (f"、{vs['vbn_afe_mv']:.4f} 倍" if vs else "")
                   + f" | {r['t_vbn_1pct_ms']:.3f} | {r['iavdd_ma']:.2f} |")
-        q = [r for r in tr if r["vdd"] < 3.47]
+        q = [r for r in cr if r["vdd"] < 3.47]
         print(f"\nまとめ（3.465 V の {len(q)} 本）：終わりの SB の最大は "
-              + "、".join(f"{NAME.get(b, '−40 °C の抵抗')} {max(r['sb_end_mv'] for r in q if r['variant'] == b):.0f} mV" for b in ("none", "nominal", "cold", "high") if any(r["variant"] == b for r in q))
+              + "、".join(f"{cname(b)} {max(r['sb_end_mv'] for r in q if r['variant'] == b):.0f} mV" for b in ("none", "nominal", "cold", "high") if any(r["variant"] == b for r in q))
               + f"。基準の電流が流れなかった本数 {sum(1 for r in tr if r['i_gp_ua'] < 5)}")
+        if mc:
+            print(f"\nMonte Carlo（typical のまわりの製造ばらつきと素子ごとの不整合、−40 °C、3.465 V、{len({r['mc'] for r in mc})} 個 × 網ごと）\n")
+            print("| 網 | 本数 | 起動の枝が離れる時刻（ms） | 終わりの SB（mV）：最小〜最大 | 基準の電流（µA） | VBN が 1 % 以内になる時刻（ms） | 基準の電流が流れなかった本数 |")
+            print("|---|---:|---|---|---|---|---:|")
+            for b in ("none", "nominal", "high"):
+                g = [r for r in mc if r["variant"] == b]
+                if g:
+                    print(f"| {cname(b)} | {len(g)} | {rng((r['t_sb_off_ms'] for r in g), '{:.3f}')} | {rng((r['sb_end_mv'] for r in g), '{:.0f}')} | {rng((r['i_gp_ua'] for r in g), '{:.2f}')} | "
+                          f"{rng((r['t_vbn_1pct_ms'] for r in g), '{:.3f}')} | {sum(1 for r in g if r['i_gp_ua'] < 5)} |")
+
+
+def sbprobe():
+    """the levels around the start-up pull-down XSU2, and the two sides of the start-up node as single devices"""
+    pdir = os.path.join(RUNS, "supply_r_start_sb", "sbprobe")
+    names = sorted(x for x in os.listdir(pdir) if x.startswith("sbprobe_") and x.endswith(".json")) if os.path.isdir(pdir) else []
+    key = lambda f: (f.split("_")[1], float(f.split("_")[2][:-5]))  # noqa: E731
+    devs = {}
+    for f in names:
+        q = os.path.join(pdir, "sbdev_" + f[len("sbprobe_"):])
+        if os.path.exists(q):
+            devs[key(f)] = json.load(open(q))
+    worst = min(devs, key=lambda k: devs[k]["xsu2_ua"]["none"] / devs[k]["pullup_ua"]["3.465"]) if devs else None
+    for f in names:
+        if worst is not None and key(f) != worst:
+            continue
+        pr = json.load(open(os.path.join(pdir, f)))
+        print(f"\n原因の確認（{pr[0]['corner']}、{pr[0]['temp']:g} °C。バイアスのブロックだけの DC。XSU2：起動の節点を引き下げる NMOS、ゲートは G1。"
+              f"書き換えた網表で、XSU2 のソースは接地の群 {next(r['xsu2_node'] for r in pr if r['bias'] != 'none')}、G1 を作るダイオード（XMN1）のソースは群 {next(r['g1_diode_node'] for r in pr if r['bias'] != 'none')}）\n")
+        print("| 網 | AVDD（V） | XSU2 のソースの電位（mV） | G1 のダイオードのソースの電位（mV） | G1（mV） | XSU2 のゲート・ソース間の電圧（mV） | SB（mV） | 基準の電流（µA） |")
+        print("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for r in pr:
+            print(f"| {cname(r['bias'])} | {r['avdd']:.3f} | {r['xsu2_source_mv']:.2f} | {r['g1_diode_source_mv']:.2f} | {r['g1_mv']:.1f} | {r['xsu2_vgs_mv']:.1f} | {r['sb_mv']:.0f} | {r['igp_ua']:.2f} |")
+        dv = devs.get(key(f))
+        if dv:
+            up, dn = dv["pullup_ua"], dv["xsu2_ua"]
+            print(f"\n素子だけの確認（{dv['corner']}、{dv['temp']:g} °C。回路図の素子と PDK の模型。診断）：引き上げ（PMOS W1/L50 の 2 個直列）の電流は "
+                  + "、".join(f"AVDD {v} V で {i:.2f} µA" for v, i in up.items())
+                  + "。XSU2（W10/L1）が飽和で流せる電流は、上の表の 3.465 V でのゲートとソースの電位で、"
+                  + "、".join(f"{cname(b)} {i:.2f} µA（引き上げの {i / up['3.465']:.2f} 倍）" for b, i in dn.items())
+                  + f"。網なしの値は、3.6 V の引き上げに対して {dn['none'] / up['3.6']:.2f} 倍")
+    if devs:
+        order = ("none", "nominal", "cold", "high")
+        print(f"\n引き下げの余裕（XSU2 が飽和で流せる電流 ÷ 引き上げの電流。AVDD 3.465 V。素子だけの確認、{len(devs)} 条件。1 倍を下回ると、SB は低く保てない）\n")
+        print("| コーナー | 温度（°C） | 基準の電流（µA、網なし） | 引き上げの電流（µA） | XSU2 が流せる電流（µA）：網なし／標準／高い側 | 余裕（倍）：網なし／標準／高い側 | −40 °C の抵抗での余裕（倍） | XSU2 のソースの降下（mV）：標準／高い側 |")
+        print("|---|---:|---:|---:|---|---|---:|---|")
+        for c in CORNERS:
+            for t in sorted({k[1] for k in devs}):
+                dv = devs.get((c, t))
+                if not dv:
+                    continue
+                pr = {r["bias"]: r for r in json.load(open(os.path.join(pdir, f"sbprobe_{c}_{t:g}.json"))) if abs(r["avdd"] - 3.465) < 1e-6}
+                up, dn = dv["pullup_ua"]["3.465"], dv["xsu2_ua"]
+                print(f"| {c} | {t:g} | {pr['none']['igp_ua']:.2f} | {up:.2f} | " + "／".join(f"{dn[b]:.2f}" for b in ("none", "nominal", "high")) + " | "
+                      + "／".join(f"{dn[b] / up:.2f}" for b in ("none", "nominal", "high")) + f" | {format(dn['cold'] / up, '.2f') if 'cold' in dn else '—'} | "
+                      + "／".join(f"{pr[b]['xsu2_source_mv']:.1f}" for b in ("nominal", "high")) + " |")
+        low = lambda b, tsel: min(((dv["xsu2_ua"][b] / dv["pullup_ua"]["3.465"], k) for k, dv in devs.items() if b in dv["xsu2_ua"] and tsel(k[1])), default=None)  # noqa: E731
+        txt = []
+        for b in order:
+            x = low(b, lambda t: True)
+            if x:
+                txt.append(f"{cname(b)} {x[0]:.2f} 倍（{x[1][0]}、{x[1][1]:g} °C）")
+        warm = [low(b, lambda t: t >= 27) for b in ("none", "nominal", "high")]
+        print("\nまとめ：余裕の最小は、" + "、".join(txt) + "。27 °C 以上での最小は、"
+              + "、".join(f"{cname(b)} {x[0]:.2f} 倍（{x[1][0]}、{x[1][1]:g} °C）" for b, x in zip(("none", "nominal", "high"), warm) if x))
+
+
+def sbmc():
+    """Monte Carlo of the start-up node with the bias block alone"""
+    import supply_r_start as SS
+    knee = SS.SB_KNEE
+    mdir = os.path.join(RUNS, "supply_r_start_sb", "sbmc")
+    files = [x for x in os.listdir(mdir) if x.endswith(".json") and (x.startswith("sbmc_") or x.startswith("sbmm_"))] if os.path.isdir(mdir) else []
+    for f in sorted(files, key=lambda x: (x.startswith("sbmm_"), float(x[:-5].split("_")[-1]))):
+        rows_ = json.load(open(os.path.join(mdir, f)))
+        bad = [r for r in rows_ if not r["ok"]]
+        mr = [r for r in rows_ if r["ok"]]
+        t, c = mr[0]["temp"], mr[0].get("corner")
+        kind = "typical のまわりの製造ばらつきと、素子ごとの不整合（PDK の統計の模型）" if c is None else f"{c} のコーナーの模型に、素子ごとの不整合だけを重ねた場合"
+        print(f"\n起動の節点の Monte Carlo（{t:g} °C。{kind}。バイアスのブロックだけの DC、AVDD 3.6 → 3.0 V。{len({r['seed'] for r in mr})} 個 × 網ごと。"
+              f"解けなかった実行 {len(bad)} 本）\n")
+        print(f"| 網 | 個数 | 3.3 V での SB（mV）：中央／最大 | 3.465 V（電源の範囲の上の端）：中央／最大 | 3.6 V（範囲の外）：中央／最大 | SB が {knee:g} V を超える個数：3.3 V まで／3.465 V まで／3.6 V まで | "
+              "基準の電流の比 3.465 V／3.3 V：最小〜最大 | 3.6 V／3.3 V：最小〜最大 |")
+        print("|---|---:|---|---|---|---|---|---|")
+        for b in ("none", "nominal", "cold", "high", "hot"):
+            g = [r for r in mr if r["bias"] == b]
+            if not g:
+                continue
+            md = lambda k: f"{np.median([r[k] for r in g]):.0f}／{max(r[k] for r in g):.0f}"  # noqa: E731
+            nk = lambda v: sum(1 for r in g if r["sb_knee_v"] is not None and r["sb_knee_v"] <= v + 1e-9)  # noqa: E731
+            print(f"| {cname(b)} | {len(g)} | {md('sb_3.3_mv')} | {md('sb_3.465_mv')} | {md('sb_3.6_mv')} | {nk(3.3)}／{nk(3.465)}／{nk(3.6)} | "
+                  f"{rng((r['igp_3v465_over_3v3'] for r in g), '{:.4f}')} | {rng((r['igp_3v6_over_3v3'] for r in g), '{:.4f}')} |")
 
 
 # ---------------------------------------------------------------------------------- temperature
@@ -288,8 +390,11 @@ def chop():
 
 
 # ---------------------------------------------------------------------------------- quantizer
+UPPER = [0.019, 0.051]         # V: the upper part of the ramp (supply_r_qtree.py --ramp 0.019 0.051): the comparators U22 to U30 alone, every time below 100 us
+
+
 def qtree():
-    rows = load("supply_r_qtree", "supply_r_qtree.json")
+    rows = [r for r in load("supply_r_qtree", "supply_r_qtree.json") if r["ramp"] != UPPER]      # the upper-ramp runs: qdelay()
     lad = json.load(open(os.path.join(PEX, "..", "layout", "runs", "audit_fgs_20261209", "supply_ladder_quant.json")))
     p = lad["places"]["DVDD quantizer"]
     print("\n量子化器の DVDD の網（supply_ladder_quant.json）\n")
@@ -309,8 +414,8 @@ def qtree():
         print("\n(supply_r_qtree.json がない)")
         return
     print(f"\n静的なしきい値の台（木を入れた網表）：{len(rows)} 本\n")
-    print("| コーナー、温度 | バイアス | DVDD の木 | 容量 | 接地のビア（Ω）と接地の持ち上がり | 解法、最大の刻み | DVDD の電流：平均（µA）、ピーク（mA） | 群での DVDD の最低（V）：最も遠いラッチ、最も近いラッチ、ストローブの駆動 | 次のストローブの前（V） | "
-          "ずれたしきい値（31 個のうち）、最大（mV） | 泡 | TH の遅れ（ns）：中央、最大 | 基準との差（ns）：中央、範囲 | 取り込み（61.0 ns）に対する最大の割合 |")
+    print("| コーナー、温度 | バイアス | DVDD の木 | 容量 | 接地のビア（Ω）と接地の持ち上がり | 解法、最大の刻み | DVDD の電流：平均（µA）、ピーク（mA。最初のストローブでの値） | 実行の全体での DVDD の最低（V。最も低い群では、どの実行でも最初のストローブでの値）：読んだ 4 個の比較器（U0、U15、U16、U30）のラッチの群のうち最も低い群、最も高い群、ストローブの駆動の所 | 次のストローブの前（V） | "
+          "ずれたしきい値（31 個のうち）、最大（mV） | 泡 | TH の遅れ（ns。この実行の読み。U22〜U30 は 1 ns 刻み）：中央、最大 | 基準との差（ns。同）：中央、範囲 | 取り込み（61.0 ns）に対する最大の割合（同） |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     BN = {"bench": "台の理想の電源", "none": "ブロック（網なし）", "nominal": "ブロック（標準の網）", "high": "ブロック（高い側の網）"}
     order = {"none": 0, "zero": 1, "nominal": 2, "high": 3, "hot": 4}
@@ -319,19 +424,160 @@ def qtree():
         dl = np.array([np.nan if x is None else x for x in r["delay_s"]], float) * 1e9
         ag = r.get("against")
         vm = r.get("vmin") or {}
-        far = min((vm[k] for k in ("u0_latch", "u16_latch") if k in vm), default=None)
-        near = min((vm[k] for k in ("u15_latch", "u30_latch") if k in vm), default=None)
+        lat = {k[:-6].upper(): vm[k] for k in ("u0_latch", "u15_latch", "u16_latch", "u30_latch") if k in vm}
+        far = min(lat.values(), default=None)
+        near = max(lat.values(), default=None)
+        lo = "" if not lat else min(lat, key=lat.get)
+        hi = "" if not lat else max(lat, key=lat.get)
+        assert not lat or len(lat) == 4, lat
         gnd = "—" if not r.get("avss_r") else f"{r['avss_r']:g}" + ("" if r.get("vgnd_max") is None else f"（平均 {r['vgnd_avg'] * 1e3:.2f} mV、最大 {r['vgnd_max'] * 1e3:.2f} mV）")
-        num = ("sparse" if r.get("solver") == "sparse" else "KLU") + "、" + (r.get("tmax") or "2n").replace("n", " ns")
-        print(f"| {r['case']}、{r['temp']:g} °C{'（ランプの一部）' if r['ramp'] else ''} | {BN[r['bias']]} | {NAME.get(r['tree'], r['tree']) if r['tree'] != 'zero' else '1 万分の 1'} | {'群' if r['cap'] == 'local' else 'ピン'} | {gnd} | {num} | "
-              f"{r['idvdd_a'] * 1e6:.1f}、{r['idvdd_pk_a'] * 1e3:.2f} | " + ("—" if far is None else f"{far:.3f}、{near:.3f}、{vm['strobe']:.3f}") + f" | {'—' if r.get('vpre_u0') is None else format(r['vpre_u0'], '.4f')} | "
+        num = ("sparse" if r.get("solver") == "sparse" else "KLU") + "、" + (r.get("tmax") or "2n").replace("n", " ns") + ("、終了の時刻 +1 ns" if r.get("pad_end") else "")
+        part = "" if not r["ramp"] else f"（ランプの一部 {r['ramp'][0] * 1e3:g}〜{r['ramp'][1] * 1e3:g} mV）".replace("-", "−")
+        print(f"| {r['case']}、{r['temp']:g} °C{part} | {BN[r['bias']]} | {NAME.get(r['tree'], r['tree']) if r['tree'] != 'zero' else '1 万分の 1'} | {'群' if r['cap'] == 'local' else 'ピン'} | {gnd} | {num} | "
+              f"{r['idvdd_a'] * 1e6:.1f}、{r['idvdd_pk_a'] * 1e3:.2f} | " + ("—" if far is None or r["tree"] == "zero" else f"{far:.3f}（{lo}）、{near:.3f}（{hi}）、{vm['strobe']:.3f}") + f" | {'—' if r.get('vpre_u0') is None else format(r['vpre_u0'], '.4f')} | "
               + ("基準" if not ag else f"{ag['differing']}、{ag['max_mv']:.2f}") + f" | {r['bubble_strobes']} | {np.nanmedian(dl):.3f}、{np.nanmax(dl):.3f} | "
               + ("—" if not ag or not ag.get("delay_diff_ns") else f"{ag['delay_diff_ns']['median']:+.3f}、{ag['delay_diff_ns']['min']:+.3f}〜{ag['delay_diff_ns']['max']:+.3f}（{ag['same_strobe']} 個）")
               + f" | {r['delay_max_over_capture'] * 100:.1f} % |")
     allr = json.load(open(os.path.join(RUNS, "supply_r_qtree", "supply_r_qtree.json")))
     bad = [r for r in allr if not r["ok"]]
+
+    def stop_of(r):
+        """where the run stopped, from its log and its deck"""
+        d = os.path.join(RUNS, "supply_r_qtree", r["job"])
+        try:
+            log, deck = open(os.path.join(d, "run.log")).read(), open(os.path.join(d, "tb.spice")).read()
+        except OSError:
+            return r["error"]
+        tstop = float(re.search(r"^tran \S+ (\S+) 0 ", deck, re.M).group(1))
+        if "initial timepoint" in log:
+            return "過渡の最初の点で中断"
+        m = re.search(r"Timestep too small; time = (\S+), timestep", log)
+        if not m:                    # the first runs' logs on disk do not hold the line; they stopped within seconds ("initial timepoint", seen on the screen)
+            return "過渡の最初の点で中断" if r["seconds"] < 60 else r["error"]
+        t = float(m.group(1))
+        if t < 1e-8:
+            return "過渡の最初の点で中断"
+        return f"実行の最後の時刻（{t * 1e6:.2f} µs）で中断" if abs(t - tstop) <= 2e-6 * tstop else f"途中の {t * 1e6:.1f} µs（全体は {tstop * 1e6:.1f} µs）で中断"
     if bad:
-        print(f"\n最後まで進まなかった実行 {len(bad)} 本：" + "、".join(f"{r['case']}・バイアス {r['bias']}・木 {r['tree']}" + (f"・最大の刻み {r['tmax']}" if r.get("tmax") else "") + f"（{r['error']}、{r['seconds']} 秒）" for r in bad))
+        print(f"\n最後まで進まなかった実行 {len(bad)} 本（どれも ngspice の「Timestep too small」）：" + "、".join(
+            f"{r['case']}・バイアス {r['bias']}・木 {r['tree']}" + (f"・接地のビア {r['avss_r']:g} Ω" if r.get("avss_r") else "") + (f"・最大の刻み {r['tmax']}" if r.get("tmax") else "")
+            + (f"・ランプ {r['ramp'][0] * 1e3:g}〜{r['ramp'][1] * 1e3:g} mV" if r.get("ramp") else "")
+            + f"（{'sparse' if r.get('solver') == 'sparse' else 'KLU'}、{stop_of(r)}、{r['seconds']} 秒）" for r in bad))
+        assert all("Timestep too small" in str(r["error"]) for r in bad), [r["error"] for r in bad]
+
+
+def qdelay():
+    """The TH delays with the comparators that decide late in the full ramp read again on the upper part of the ramp.
+    ngspice prints a measured time with 6 digits: 0.1 ns below 100 us, 1 ns from 100 us on. In the full ramp (146.6 us)
+    U22 to U30 decide after 100 us; in the upper part alone (39 us) every time is below 100 us."""
+    allr = [r for r in load("supply_r_qtree", "supply_r_qtree.json")]
+    up = [r for r in allr if r["ramp"] == UPPER]
+    if not up:
+        print("\n(ランプの上の部分の実行がない)")
+        return
+    ident = lambda r: (r["case"], r["temp"], r["bias"], r["tree"], r["cap"], r.get("avss_r") or 0)  # noqa: E731
+    num = lambda r: (r.get("tmax"), r.get("solver"))                                                 # noqa: E731
+    arr = lambda r, k: np.array([np.nan if x is None else x for x in r[k]], float)                   # noqa: E731
+    full = {}
+    for r in allr:
+        if r["ramp"] is None:
+            full.setdefault(ident(r), []).append(r)
+    def base_of(r, pool):
+        c = [x for x in pool if x["case"] == r["case"] and x["temp"] == r["temp"] and x["bias"] == "bench" and x["tree"] == "none" and x["cap"] == "local" and not x.get("avss_r")]
+        c = [x for x in c if num(x) == num(r)] or [x for x in c if num(x) == (None, None)] or c      # the same step and solver where there is one
+        return None if not c or c[0] is r else c[0]
+    BN = {"bench": "台の理想の電源", "none": "ブロック（網なし）", "nominal": "ブロック（標準の網）", "high": "ブロック（高い側の網）"}
+    order = {"none": 0, "zero": 1, "nominal": 2, "high": 3, "hot": 4}
+    print(f"\n判定の遅れの読み直し（ランプの上の部分 {UPPER[0] * 1e3:g}〜{UPPER[1] * 1e3:g} mV だけの実行 {len(up)} 本。U22〜U30 の遅れを 0.1 ns 刻みで読む。"
+          "31 個の値は、U0〜U21 を全体のランプの実行から、U22〜U30 をこの実行から取ったもの）\n")
+    print("| コーナー、温度 | バイアス | DVDD の木 | 容量 | 接地のビア（Ω） | 解法、最大の刻み | U22〜U30 のしきい値の、全体のランプの実行との差の最大（mV。1 刻みは 0.2 mV） | U22〜U30 の遅れ（ns）：中央、最大 | 同じ 9 個の、全体のランプでの読み（1 ns 刻み）：最大 | "
+          "31 個の遅れ（ns）：中央、最大 | 取り込み（61.0 ns）に対する最大の割合 | 基準との差（31 個、同じストローブ。ns）：中央、範囲 |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|")
+    worst = []
+    for r in sorted(up, key=lambda r: (CORNERS.index(r["case"]), r["temp"], ["bench", "none", "nominal", "high"].index(r["bias"]), order[r["tree"]], r["cap"], r.get("avss_r") or 0)):
+        f = [x for x in full.get(ident(r), []) if num(x) == num(r)] or full.get(ident(r), [])
+        assert len(f) == 1, (r["job"], [x["job"] for x in f])
+        f = f[0]
+        thr, thf = arr(r, "thr_v"), arr(f, "thr_v")
+        late = np.isfinite(thr)
+        assert list(np.nonzero(late)[0]) == list(range(22, 31)), (r["job"], np.nonzero(late)[0])
+        dthr = float(np.max(np.abs(thr[late] - thf[late]))) * 1e3
+        assert dthr < 0.2 + 1e-6, (r["job"], dthr)          # the two ramps' grids differ by a fraction of a step: the same threshold within one step
+        du, df = arr(r, "delay_s") * 1e9, arr(f, "delay_s") * 1e9
+        d31 = np.where(late, du, df)
+        assert np.all(np.isfinite(d31)), r["job"]
+        cap = f["capture_s"] * 1e9
+        # the difference against the baseline at the same strobe: U0 to U21 from the full runs, U22 to U30 from the upper runs
+        bu, bf = base_of(r, up), base_of(f, [x for v in full.values() for x in v])
+        if bu is not None and bf is not None:
+            eu = np.array(r["strobe_index"], float) == np.array(bu["strobe_index"], float)
+            ef = np.array(f["strobe_index"], float) == np.array(bf["strobe_index"], float)
+            dd = np.concatenate([(du - arr(bu, "delay_s") * 1e9)[late & eu], (df - arr(bf, "delay_s") * 1e9)[~late & ef]])
+            diff = f"{np.median(dd):+.2f}、{dd.min():+.2f}〜{dd.max():+.2f}（{len(dd)} 個）"
+        else:
+            diff = "基準"
+        num_s = ("sparse" if r.get("solver") == "sparse" else "KLU") + "、" + (r.get("tmax") or "2n").replace("n", " ns") + ("、終了の時刻 +1 ns" if r.get("pad_end") else "")
+        gv = format(r["avss_r"], "g") if r.get("avss_r") else "—"
+        print(f"| {r['case']}、{r['temp']:g} °C | {BN[r['bias']]} | {NAME.get(r['tree'], r['tree'])} | {'—' if r['tree'] == 'none' else '群' if r['cap'] == 'local' else 'ピン'} | {gv} | {num_s} | {dthr:.2f} | "
+              f"{np.median(du[late]):.2f}、{du[late].max():.2f} | {df[late].max():.2f} | {np.median(d31):.2f}、{d31.max():.2f} | {d31.max() / cap * 100:.1f} % | {diff} |")
+        worst.append((d31.max(), d31.max() / cap, r["case"], r["temp"], r["bias"], r["tree"], float(np.max(np.abs(du[late] - df[late]))), r["tree"] != "none" or r["bias"] != "bench" or bool(r.get("avss_r"))))
+    w = max(worst)
+    wn = max(x for x in worst if x[7])
+    print(f"\nまとめ：31 個の遅れの最大は {w[0]:.2f} ns（{w[2]}、{w[3]:g} °C、バイアス {BN[w[4]]}、木 {NAME.get(w[5], w[5])}。取り込みの {w[1] * 100:.1f} %）、"
+          f"網か抵抗を入れた実行では {wn[0]:.2f} ns（{wn[2]}、{wn[3]:g} °C、バイアス {BN[wn[4]]}、木 {NAME.get(wn[5], wn[5])}。{wn[1] * 100:.1f} %）。"
+          f"U22〜U30 の、上の部分の実行の読みと全体のランプの読み（1 ns 刻み）の差は、最大 {max(x[6] for x in worst):.2f} ns")
+
+
+def qlater():
+    """The first strobe of a run against the later ones (supply_r_qtree.py later). A job's lowest DVDD and its current peak
+    are minima over the whole run; the run starts from the DC operating point and its first strobe draws the most."""
+    d = os.path.join(RUNS, "supply_r_qtree", "later")
+    rows, r8 = [], []
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        f, j = os.path.join(d, n, "res.json"), os.path.join(RUNS, "supply_r_qtree", n, "res.json")
+        if os.path.exists(f) and os.path.exists(j):
+            r, job = json.load(open(f)), json.load(open(j))
+            if r["ok"] and job["ok"]:          # a job that stopped at its last time point has a twin with the later stop time
+                rows.append((r, job))
+        elif os.path.exists(f):
+            r = json.load(open(f))
+            m = re.fullmatch(r"quant_typical_bench_rq(\d+)", n)
+            if r["ok"] and r.get("root") and m:          # round 8's runs: one resistor in series with the quantizer's whole DVDD
+                r8.append((int(m.group(1)), r))
+    if not rows:
+        print("\n(最初のストローブと後のストローブを分けた実行がない)")
+        return
+    BN = {"bench": "台の理想の電源", "none": "ブロック（網なし）", "nominal": "ブロック（標準の網）", "high": "ブロック（高い側の網）"}
+    order = {"none": 0, "zero": 1, "nominal": 2, "high": 3, "hot": 4}
+    key = lambda x: (0 if x[1]["ramp"] else 1, CORNERS.index(x[1]["case"]), x[1]["temp"], ["bench", "none", "nominal", "high"].index(x[1]["bias"]), order[x[1]["tree"]], x[1]["cap"], x[1].get("avss_r") or 0)  # noqa: E731
+    n = rows[0][0]["strobes"]
+    assert all(r["strobes"] == n for r, _ in rows)
+    print(f"\n最初のストローブと、2 回目以降のストローブ（各実行の網表と台をそのまま使い、始めの {n} 回のストローブだけを流して、窓ごとに読む。{len(rows)} 本。"
+          "「実行の全体」は、4.10.6 節の表の実行が読んだ値）\n")
+    print("| コーナー、温度 | バイアス | DVDD の木 | 容量 | 接地のビア（Ω） | ランプ | ピンの電流のピーク（mA）：最初、2 回目以降 | U16 のラッチの群の DVDD の最低（V）：最初、2 回目以降 | "
+          "U15 のラッチの群（V）：最初、2 回目以降 | ストローブの駆動の所（V）：最初、2 回目以降 | 2 回目以降の U16 の、ストローブごとの最低の幅（V） | 2 回目以降で判定が変わるストローブ | "
+          "実行の全体の値と、最初のストローブの値の差：ピーク（mA）、U16（mV） |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    ratios, dips = [], []
+    for r, j in sorted(rows, key=key):
+        gv = format(j["avss_r"], "g") if j.get("avss_r") else "—"
+        ramp = f"{j['ramp'][0] * 1e3:g}〜{j['ramp'][1] * 1e3:g} mV" if j["ramp"] else "全体（−60 mV から）"
+        vf, vl = r["vfirst"], r["vlater"]
+        cell = lambda k: f"{vf[k]:.3f}、{vl[k]:.3f}" if k in vf else "—"                                                    # noqa: E731
+        fr = r.get("u16_latch_frames_v")
+        dj = f"{(j['idvdd_pk_a'] - r['ipk_first_a']) * 1e3:+.2f}" + ("" if "u16_latch" not in vf else f"、{(j['vmin']['u16_latch'] - vf['u16_latch']) * 1e3:+.1f}")
+        print(f"| {j['case']}、{j['temp']:g} °C | {BN[j['bias']]} | {NAME.get(j['tree'], j['tree'])} | {'—' if j['tree'] == 'none' else '群' if j['cap'] == 'local' else 'ピン'} | {gv} | {ramp} | "
+              f"{r['ipk_first_a'] * 1e3:.2f}、{r['ipk_later_a'] * 1e3:.2f} | {cell('u16_latch')} | {cell('u15_latch')} | {cell('strobe')} | "
+              f"{'—' if not fr else f'{fr[0]:.3f}〜{fr[1]:.3f}'} | {r['changes_later']} 回 | {dj} |")
+        ratios.append(r["ipk_first_a"] / r["ipk_later_a"])
+        if "u16_latch" in vf:
+            dips.append(((3.3 - vf["u16_latch"]) / (3.3 - vl["u16_latch"]), vl["u16_latch"], j["case"], j["temp"], j["bias"], j["tree"]))
+    lo = min(dips, key=lambda x: x[1])
+    if r8:
+        print("\n4.9.9 節の台（量子化器の DVDD の全体に抵抗 1 本、typical。同じ読み方）：" + "、".join(
+            f"{ohm} Ω で、最初のストローブ {r['vfirst']['dq']:.3f} V・ピーク {r['ipk_first_a'] * 1e3:.2f} mA、2 回目以降 {r['vlater']['dq']:.3f} V・{r['ipk_later_a'] * 1e3:.2f} mA" for ohm, r in sorted(r8)))
+    print(f"\nまとめ：最初のストローブの電流のピークは、2 回目以降の {min(ratios):.2f}〜{max(ratios):.2f} 倍。U16 のラッチの群での降下（3.3 V からの下がり）は、最初のストローブで 2 回目以降の "
+          f"{min(x[0] for x in dips):.2f}〜{max(x[0] for x in dips):.2f} 倍。2 回目以降の最低は {lo[1]:.3f} V（{lo[2]}、{lo[3]:g} °C、バイアス {BN[lo[4]]}、木 {NAME.get(lo[5], lo[5])}）")
 
 
 # ---------------------------------------------------------------------------------- supply pads (B2)
@@ -517,4 +763,4 @@ def em():
 
 
 for w in WANT:
-    {"start": start, "startdc": startdc, "sb": sb, "temp": temp, "chop": chop, "qtree": qtree, "pads": pads, "em": em}[w]()
+    {"start": start, "startdc": startdc, "sb": sb, "sbtr": sbtr, "sbprobe": sbprobe, "sbmc": sbmc, "temp": temp, "chop": chop, "qtree": qtree, "qdelay": qdelay, "qlater": qlater, "pads": pads, "em": em}[w]()

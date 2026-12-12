@@ -26,11 +26,18 @@ Added to the bench's results:
 quantizer's bias NMOS pair: the block's other single-via place (supply_cut_more.py: a Via3 and 7.6 um of 0.38 um
 Metal4, 0.305 mA, 2.6 mV at the contacts by the nominal values and 7.8 mV by the high ones, i.e. 8.5 and 25.6 ohm).
 --temp sets the deck's temperature (corner decks only: the PDK's resistor models follow it).
---ramp V0 V1 runs part of the ramp (a quick check: the zero network against none).
+--ramp V0 V1 runs part of the ramp (a quick check: the zero network against none; 0.019 0.051: the comparators U22
+to U30 alone with every time below 100 us, where ngspice's 6-digit times resolve 0.1 ns).
+later: the measures of a run (the lowest DVDD, the current's peak) are minima over the whole run, and the run starts
+from the DC operating point: its first strobe draws more than the later ones. `later --names JOB ...` runs a job's own
+deck (the tb.spice in its folder) again for its first 33 strobes and reads the first strobe and the later ones apart
+(runs/supply_r_qtree/later/JOB/res.json).
 
 Usage: gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_qtree.py run [--cases typical] [--tree none nominal high]
-           [--bias bench] [--cap local] [--temp 27] [--ramp V0 V1] [--tmax 1.9n] [--sparse] [--jobs 2]
+           [--bias bench] [--cap local] [--temp 27] [--ramp V0 V1] [--tmax 1.9n] [--sparse] [--pad-end] [--jobs 2]
        gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_qtree.py report   (runs/supply_r_qtree/supply_r_qtree.json)
+       gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_qtree.py later --names JOB [JOB ...] [--strobes 33] [--jobs 2]
+           [--root gf180/tapeout/pex/runs/supply_r_quant]   (round 8's runs with one resistor in DVDD)
        gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_qtree.py selftest
 """
 import argparse
@@ -60,6 +67,7 @@ PROBE_UNITS = (0, 15, 16, 30)                       # the farthest and the neare
 T_CAPTURE = 2                                       # MCLK periods from the strobe to the digital side's capture of TH (e2)
 TMAX = None
 SPARSE = False                  # --sparse: ngspice's own sparse solver instead of KLU (the bench's decks ask for KLU)
+PAD_END = False                 # --pad-end: the transient ends 1 ns after the bench's stop time (see _job)
 
 
 def ladder():
@@ -237,7 +245,7 @@ def probes(lad):
 
 def folder(corner, bias, tree, cap, temp, ramp, avss_r=0.0):
     return os.path.join(OUT, f"q_{corner}_{bias}_{tree}" + ("" if cap == "local" else f"_cap{cap}") + (f"_g{avss_r:g}" if avss_r else "") + ("" if temp == 27 else f"_t{temp:g}")
-                        + (f"_ramp{ramp[0] * 1e3:g}_{ramp[1] * 1e3:g}" if ramp else "") + (f"_tmax{TMAX}" if TMAX else "") + ("_sparse" if SPARSE else ""))
+                        + (f"_ramp{ramp[0] * 1e3:g}_{ramp[1] * 1e3:g}" if ramp else "") + (f"_tmax{TMAX}" if TMAX else "") + ("_sparse" if SPARSE else "") + ("_pad" if PAD_END else ""))
 
 
 def delays(tc, t0, tf):
@@ -276,6 +284,18 @@ def job(corner, bias, tree, cap="local", temp=27.0, ramp=None, force=False, avss
         os.remove(lock)
 
 
+def pad_end(deck, pad=1e-9):
+    """The bench's stop time is a whole number of frames, written with 11 digits: it lies some 1e-17 s off the clock edge
+    at the same instant, and a run can stop there at its very last point ("Timestep too small; time = tstop, timestep =
+    2.5e-21": three of the four upper-ramp runs with both networks, 12/12). One nanosecond more puts the stop time clear
+    of the edge; the measures' windows and the points written on the MCLK grid stay as they are."""
+    tr = re.findall(r"^tran (\S+) (\S+) 0 (\S+)$", deck, re.M)
+    assert len(tr) == 1 and len(re.findall(r"^tran ", deck, re.M)) == 1, "one tran line expected"
+    step, tstop, tmax = tr[0]
+    assert pad < float(step), "the pad must stay below one output step"
+    return deck.replace(f"tran {step} {tstop} 0 {tmax}", f"tran {step} {float(tstop) + pad:.10e} 0 {tmax}")
+
+
 def _job(corner, bias, tree, cap, temp, ramp, avss_r=0.0):
     M = S.bench()
     case = ("corner", corner)
@@ -286,9 +306,8 @@ def _job(corner, bias, tree, cap, temp, ramp, avss_r=0.0):
     if bias == "bench":
         deck = M.quant_deck(case, q["nm"], v0, v1, q["step"])
     else:
-        assert ramp is None, "a part of the ramp: with the bench's bias only"
         SB.OUT = OUT                                    # the rewritten bias netlists go under this script's folder
-        deck = SQ.bias_deck(corner, bias)
+        deck = SQ.bias_deck(corner, bias, ramp)
     info = None
     if tree != "none" or avss_r:
         inc = f".include {M.net('eeg_quantizer')}\n"
@@ -310,6 +329,8 @@ def _job(corner, bias, tree, cap, temp, ramp, avss_r=0.0):
     if TMAX:
         assert len(re.findall(r"^tran \S+ \S+ 0 2n$", deck, re.M)) == 1
         deck = re.sub(r"^(tran \S+ \S+ 0) 2n$", rf"\g<1> {TMAX}", deck, flags=re.M)
+    if PAD_END:
+        deck = pad_end(deck)
     a = re.search(r"meas tran idvdd avg i\(vdvdd\) (from=\S+ to=\S+)\n", deck)
     assert a
     n = int(round((v1 - v0) / q["step"]))
@@ -329,6 +350,8 @@ def _job(corner, bias, tree, cap, temp, ramp, avss_r=0.0):
         res["tmax"] = TMAX
     if SPARSE:
         res["solver"] = "sparse"
+    if PAD_END:
+        res["pad_end"] = True
     if info:
         res["network"] = {k: info[k] for k in ("devices", "capacitors", "resistors", "rvia_ohm", "rsq_ohm")}
     if err is None:
@@ -384,6 +407,85 @@ def reparse():
         json.dump(r, open(rj, "w"), indent=1)
         print(show(r))
     print(f"{n} runs read again")
+
+
+LATER_N = 33                    # strobes of the `later` diagnostic: the first one and 32 after it
+LATER_LEAD = 20e-9              # s: a frame's window starts this long before its strobe
+
+
+def later_deck(deck, n, tm):
+    """A job's deck cut to its first n strobes, with the minima read per window: the first frame (the strobe at 4 MCLK,
+    from the DC operating point) and the frames after it. Returns (deck, probe names, window of the first frame,
+    window of the later frames). The job's own measures and its output file are dropped."""
+    tf, t0 = 8 * tm, 4 * tm
+    tr = re.findall(r"^tran (\S+) (\S+) 0 (\S+)$", deck, re.M)
+    assert len(tr) == 1 and len(re.findall(r"^tran ", deck, re.M)) == 1, "one tran line expected"
+    step, tstop, tmax = tr[0]
+    a0, a1 = max(t0 - LATER_LEAD, 0.0), t0 + tf - LATER_LEAD
+    tend = t0 + n * tf - LATER_LEAD - 1.3e-9          # off the clock's edges (half an MCLK period is 15.3 ns)
+    assert tend < float(tstop), "the job's run is shorter than the diagnostic"
+    pr = re.findall(r"^meas tran vmin_(\w+) min v\((\S+)\) ", deck, re.M)
+    pr += [("dq", nd) for nd in re.findall(r"^meas tran vdq_min min v\((\S+)\) ", deck, re.M)]     # supply_r_quant.py's decks (round 8): the quantizer's DVDD pin behind one resistor
+    head = deck[:deck.index("tran " + step)]
+    assert ".control" in head and "meas " not in head
+    add = f"tran {step} {tend:.10e} 0 {tmax}\n"
+    add += f"meas tran ipk_first min i(vdvdd) from={a0:.10e} to={a1:.10e}\nmeas tran ipk_later min i(vdvdd) from={a1:.10e} to={tend:.10e}\n"
+    for k, nd in pr:
+        add += f"meas tran vfirst_{k} min v({nd}) from={a0:.10e} to={a1:.10e}\nmeas tran vlater_{k} min v({nd}) from={a1:.10e} to={tend:.10e}\n"
+    # frame by frame at the deepest probe (the far end of the upper row), to see the spread over the later strobes
+    for k, nd in pr:
+        if k == "u16_latch":
+            for i in range(1, n):
+                f0 = t0 + i * tf - LATER_LEAD
+                add += f"meas tran vfr{i} min v({nd}) from={f0:.10e} to={min(f0 + tf, tend):.10e}\n"
+    add += "".join(f"meas tran tcb{k} when v(th{k})=1.65 cross=last\n" for k in range(31))
+    return head + add + "quit\n.endc\n.end\n", [k for k, _ in pr], (a0, a1), (a1, tend)
+
+
+def later_job(name, n=LATER_N, force=False, root=None):
+    M = S.bench()
+    src = os.path.join(root or OUT, name, "tb.spice")
+    d = os.path.join(OUT, "later", name)
+    rj = os.path.join(d, "res.json")
+    if not force and os.path.exists(rj):
+        return json.load(open(rj))
+    deck, pr, w0, w1 = later_deck(open(src).read(), n, M.TM)
+    log, err, dt = M.run_deck(d, deck)
+    res = dict(job=name, strobes=n, first_window_s=list(w0), later_window_s=list(w1), ok=err is None, error=err, seconds=round(dt))
+    if root:
+        res["root"] = os.path.relpath(os.path.realpath(root), HERE)
+    if err is None:
+        v = M.read_vals(log)
+        res |= dict(ipk_first_a=-v["ipk_first"], ipk_later_a=-v["ipk_later"], vfirst={k: v[f"vfirst_{k}"] for k in pr}, vlater={k: v[f"vlater_{k}"] for k in pr})
+        fr = [v[f"vfr{i}"] for i in range(1, n) if f"vfr{i}" in v]
+        if fr:
+            assert len(fr) == n - 1, (name, len(fr))
+            res["u16_latch_frames_v"] = [min(fr), max(fr)]
+        # the strobes after the first at which a comparator's decision changes (its TH's last crossing)
+        res["changes_later"] = sum(1 for k in range(31) if v.get(f"tcb{k}", 0.0) > w1[0])
+        # against the job's own result: its minima over the whole run
+        jr = os.path.join(root or OUT, name, "res.json")
+        if os.path.exists(jr):
+            j = json.load(open(jr))
+            if j.get("ok") and "idvdd_pk_a" in j:
+                res["job_ipk_a"] = j["idvdd_pk_a"]
+                res["job_vmin"] = j.get("vmin") or {}
+    os.makedirs(d, exist_ok=True)
+    json.dump(res, open(rj, "w"), indent=1)
+    return res
+
+
+def show_later(r):
+    if not r["ok"]:
+        return f"{r['job']:42s} FAILED {r['error']}"
+    s = f"{r['job']:42s} I(DVDD) peak: first strobe {r['ipk_first_a'] * 1e3:6.2f} mA, later {r['ipk_later_a'] * 1e3:6.2f} mA ({r['strobes'] - 1} strobes, {r['changes_later']} with a decision change)"
+    if r["vfirst"]:
+        s += "\n" + " " * 43 + "lowest DVDD first / later: " + ", ".join(f"{k} {r['vfirst'][k]:.3f} / {r['vlater'][k]:.3f}" for k in r["vfirst"])
+        if "u16_latch_frames_v" in r:
+            s += f"\n" + " " * 43 + f"u16_latch, frame by frame after the first: {r['u16_latch_frames_v'][0]:.4f} to {r['u16_latch_frames_v'][1]:.4f} V"
+    if "job_ipk_a" in r:
+        s += "\n" + " " * 43 + f"the job's whole run: peak {r['job_ipk_a'] * 1e3:.2f} mA" + ("" if not r.get("job_vmin") else ", lowest DVDD " + ", ".join(f"{k} {x:.3f}" for k, x in r["job_vmin"].items()))
+    return s
 
 
 def stats(x):
@@ -506,13 +608,40 @@ def selftest():
     okb &= baseline_of(sp1, allr + [f0, sp0]) is sp0 and baseline_of(sp1, allr + [f0]) is f0 and baseline_of(sp0, allr + [f0, sp0]) is f0 and baseline_of(f0, allr + [f0, sp0]) is None
     print("   baselines:", "ok" if okb else "FAILED")
     ok &= okb
+    # the `later` deck: windows, measures, what is dropped; a deck with two tran lines and a run that is too short are refused
+    tm = 1 / 32.768e6
+    toy = (".control\nset noaskquit\ntran 3e-08 3.9e-05 0 2n\nmeas tran idvdd avg i(vdvdd) from=1e-07 to=3.9e-05\nmeas tran idq_pk min i(vdvdd) from=1e-07 to=3.9e-05\n"
+           "meas tran vmin_u0_latch min v(xq.a) from=1e-07 to=3.9e-05\nmeas tran vmin_u16_latch min v(xq.b) from=1e-07 to=3.9e-05\nlinearize v(vd)\nwrdata out.csv v(vd)\nquit\n.endc\n.end\n")
+    dk, pr, w0, w1 = later_deck(toy, 5, tm)
+    okl = pr == ["u0_latch", "u16_latch"] and "wrdata" not in dk and "linearize" not in dk and "vmin_" not in dk and "idq_pk" not in dk and dk.count("tran 3e-08") == 1
+    okl &= abs(w0[1] - (12 * tm - 20e-9)) < 1e-15 and w1[0] == w0[1] and abs(w1[1] - (44 * tm - 21.3e-9)) < 1e-15 and w0[0] > 0
+    okl &= dk.count("meas tran vfr") == 4 and dk.count("meas tran vfirst_") == 2 and dk.count("meas tran vlater_") == 2 and dk.count("meas tran tcb") == 31
+    okl &= f"from={w1[0]:.10e} to={w1[1]:.10e}" in dk and dk.rstrip().endswith(".end")
+    for bad in (toy.replace("linearize", "tran 3e-08 1e-05 0 2n\nlinearize"), toy.replace("3.9e-05 0 2n", "1e-06 0 2n")):
+        try:
+            later_deck(bad, 5, tm)
+            okl = False
+        except AssertionError:
+            pass
+    pd = pad_end(toy)
+    okl &= "tran 3e-08 3.9001000000e-05 0 2n\n" in pd and pd.count("tran ") == toy.count("tran ") and pd.replace("3.9001000000e-05 0 2n", "3.9e-05 0 2n") == toy
+    try:
+        pad_end(toy, 4e-8)
+        okl = False
+    except AssertionError:
+        pass
+    print("   later deck:", "ok" if okl else "FAILED")
+    ok &= okl
     print("SELFTEST", "ok" if ok else "FAILED")
     return 0 if ok else 1
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run", "report", "reparse", "selftest"])
+    ap.add_argument("cmd", choices=["run", "report", "reparse", "later", "selftest"])
+    ap.add_argument("--names", nargs="+", default=[], help="later: the jobs (folders under runs/supply_r_qtree)")
+    ap.add_argument("--strobes", type=int, default=LATER_N)
+    ap.add_argument("--root", help="later: the folder that holds the jobs' folders (default runs/supply_r_qtree; runs/supply_r_quant for round 8's runs)")
     ap.add_argument("--cases", nargs="+", default=["typical"])
     ap.add_argument("--tree", nargs="+", default=["none", "nominal", "high"], choices=("none",) + tuple(S.RMODEL))
     ap.add_argument("--bias", nargs="+", default=["bench"], choices=["bench", "none", "nominal", "high"])
@@ -522,11 +651,12 @@ def main():
     ap.add_argument("--ramp", nargs=2, type=float)
     ap.add_argument("--tmax")
     ap.add_argument("--sparse", action="store_true", help="ngspice's sparse solver instead of KLU")
+    ap.add_argument("--pad-end", action="store_true", help="end the transient 1 ns after the bench's stop time (a run that stops at its last point)")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
-    global TMAX, SPARSE
-    TMAX, SPARSE = a.tmax, a.sparse
+    global TMAX, SPARSE, PAD_END
+    TMAX, SPARSE, PAD_END = a.tmax, a.sparse, a.pad_end
     if a.cmd == "selftest":
         return selftest()
     if a.cmd == "reparse":
@@ -535,6 +665,14 @@ def main():
     if a.cmd == "report":
         report()
         return 0
+    if a.cmd == "later":
+        assert a.names, "later: --names JOB [JOB ...]"
+        bad = 0
+        with ThreadPoolExecutor(a.jobs) as ex:
+            for r in ex.map(lambda nm: later_job(nm, a.strobes, a.force, a.root), a.names):
+                print(show_later(r), flush=True)
+                bad += not r["ok"]
+        return 1 if bad else 0
     jobs = [(c, b, t) for c in a.cases for b in a.bias for t in a.tree]
     # the rewritten netlists are written here, one after the other, before the runs start side by side
     for t in a.tree:

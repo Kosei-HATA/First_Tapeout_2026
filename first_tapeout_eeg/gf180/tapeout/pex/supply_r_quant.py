@@ -187,12 +187,14 @@ def report():
     return out
 
 
-def bias_deck(corner, bias):
-    """the bench's deck with eeg_bias in the chip's state and, for nominal / high, its supply networks (as _job)"""
+def bias_deck(corner, bias, ramp=None):
+    """the bench's deck with eeg_bias in the chip's state and, for nominal / high, its supply networks (as _job).
+    ramp: (v0, v1) for a part of the bench's ramp, at the bench's step"""
     M = S.bench()
     case = ("corner", corner)
     q = M.quant_cfg(case)
-    deck = M.quant_deck(case, q["nm"], q["v0"], q["v1"], q["step"])
+    v0, v1 = ramp or (q["v0"], q["v1"])
+    deck = M.quant_deck(case, q["nm"], v0, v1, q["step"])
     bln, blp = S.TRIM_MAP[corner]
     (p1, p0), (n1, n0) = S.UNITS[bln], S.UNITS[blp]
     assert deck.count(SB.CODES) == 1

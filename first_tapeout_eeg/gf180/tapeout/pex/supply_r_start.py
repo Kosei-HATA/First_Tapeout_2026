@@ -357,6 +357,143 @@ def run_dc(corners, temps, force, variants=ALL3):
     print(f"{len(out)} sweeps, failed: {[(r['corner'], r['temp'], r['bias']) for r in out if not r['ok']] or 'none'}")
 
 
+def sb_probe(corner, temp, variants):
+    """the start-up node's pull-down XSU2 (drain SB, gate G1) and the diode that makes G1 (XMN1): the levels of their
+    source nodes in the rewritten netlist, AVDD from 3.6 V down to 3.0 V. The two sit on different ground groups of the
+    block, so the drop of XSU2's group takes from its gate drive"""
+    sys.path.insert(0, HERE)
+    import numpy as np
+    import supply_r_quant as Q
+    out = []
+    for bias in variants:
+        deck = dc_deck(corner, temp, bias)
+        net = open(re.search(r"^\.include (\S*eeg_bias\S*)$", deck, re.M).group(1)).read()
+        su2, mn1 = set(), set()
+        for ln in net.splitlines():
+            t = ln.split()
+            if t[:1] and t[0][:1] in "Xx" and len(t) > 5 and t[5] == "nfet_03v3":
+                if t[2].upper() == "G1" and "SB" in (t[1].upper(), t[3].upper()):
+                    su2 |= {x for x in (t[1], t[3]) if x.upper() != "SB"}
+                if t[2].upper() == "G1" and "G1" in (t[1].upper(), t[3].upper()):
+                    mn1 |= {x for x in (t[1], t[3]) if x.upper() != "G1"}
+        assert len(su2) == 1 and mn1, (bias, su2, sorted(mn1)[:3])
+        node = lambda n: "0" if n.upper() == "VSS" else f"v(xb.{n.lower()})"    # the block's VSS is the deck's node 0
+        vec = ["v(xb.sb)", "v(xb.g1)", "i(v.xb.vib_gp)"] + [node(n) for n in (sorted(su2)[0], sorted(mn1)[0]) if n.upper() != "VSS"]
+        d = os.path.join(OUT, "sbprobe", f"{corner}_{temp:g}_{bias}")
+        os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "tb.spice"), "w").write(deck[:deck.index(".control")] + f".control\nset noaskquit\ndc vavdd 3.6 3.0 -0.045\nwrdata probe.csv {' '.join(vec)}\nquit\n.endc\n.end\n")
+        r = subprocess.run(["ngspice", "-b", "tb.spice"], cwd=d, capture_output=True, text=True)
+        open(os.path.join(d, "run.log"), "w").write(r.stdout + r.stderr)
+        x = np.loadtxt(os.path.join(d, "probe.csv"))
+        col = lambda k: x[:, 2 * k + 1]
+        lift = (col(3), col(4)) if len(vec) == 5 else (0 * x[:, 0], 0 * x[:, 0])
+        for v in (3.6, 3.465, 3.3, 3.15):
+            i = int(np.argmin(np.abs(x[:, 0] - v)))
+            row = dict(corner=corner, temp=temp, bias=bias, avdd=float(x[i, 0]), sb_mv=float(col(0)[i]) * 1e3, g1_mv=float(col(1)[i]) * 1e3, igp_ua=float(col(2)[i]) * 1e6,
+                       xsu2_source_mv=float(lift[0][i]) * 1e3, g1_diode_source_mv=float(lift[1][i]) * 1e3, xsu2_node=sorted(su2)[0], g1_diode_node=sorted(mn1)[0])
+            row["xsu2_vgs_mv"] = row["g1_mv"] - row["xsu2_source_mv"]
+            out.append(row)
+            print(row, flush=True)
+    json.dump(out, open(os.path.join(OUT, "sbprobe", f"sbprobe_{corner}_{temp:g}.json"), "w"), indent=1)
+
+
+def sb_devices(corner, temp):
+    """the two sides of the start-up node as single devices of the schematic (eeg_bias.spice: XSU1A / XSU1B, XSU2) on
+    the PDK models: the pull-up's current against AVDD, and XSU2's current in saturation at the gate and source levels
+    sb_probe read at 3.465 V. A diagnostic: it shows how much of XSU2's current the source's lift takes"""
+    import afe_startup as A
+    import numpy as np
+    pr = json.load(open(os.path.join(OUT, "sbprobe", f"sbprobe_{corner}_{temp:g}.json")))
+    lv = {r["bias"]: r for r in pr if abs(r["avdd"] - 3.465) < 1e-6}
+    d = os.path.join(OUT, "sbprobe", f"devices_{corner}_{temp:g}")
+    os.makedirs(d, exist_ok=True)
+    deck = (f"* the start-up node's pull-up and pull-down alone ({corner}, {temp:g} C)\n" + A.head(corner, None, "lin", temp=temp) + f".temp {temp:g}\n"
+            "VDD vdd 0 3.465\nVSB sb 0 0.3\nVIP sbx sb 0\nXSU1A sbm 0 vdd vdd pfet_03v3 W=1u L=50u nf=1 m=1\nXSU1B sbx 0 sbm vdd pfet_03v3 W=1u L=50u nf=1 m=1\n"
+            "VG g1 0 0.8\nVS src 0 0\nVID sb idn 0\nXSU2 idn g1 src 0 nfet_03v3 W=10u L=1u nf=1 m=1\n"
+            ".control\nset noaskquit\n"
+            + "".join(f"alter vdd {v}\nop\nprint i(vip)\n" for v in (3.135, 3.3, 3.465, 3.6))
+            + "alter vdd 3.465\n"
+            + "".join(f"alter vg {r['g1_mv'] * 1e-3:.6f}\nalter vs {r['xsu2_source_mv'] * 1e-3:.6f}\nop\nprint i(vid)\n" for r in lv.values())
+            + "quit\n.endc\n.end\n")
+    open(os.path.join(d, "tb.spice"), "w").write(deck)
+    r = subprocess.run(["ngspice", "-b", "tb.spice"], cwd=d, capture_output=True, text=True)
+    open(os.path.join(d, "run.log"), "w").write(r.stdout + r.stderr)
+    up = [float(x) for x in re.findall(r"^i\(vip\) = (\S+)", r.stdout, re.M)]
+    dn = [float(x) for x in re.findall(r"^i\(vid\) = (\S+)", r.stdout, re.M)]
+    assert len(up) == 4 and len(dn) == len(lv), (len(up), len(dn), r.stdout[-400:])
+    out = dict(corner=corner, temp=temp, pullup_ua={f"{v:g}": i * 1e6 for v, i in zip((3.135, 3.3, 3.465, 3.6), up)},
+               xsu2_ua={b: i * 1e6 for b, i in zip(lv, dn)}, xsu2_vgs_mv={b: r_["xsu2_vgs_mv"] for b, r_ in lv.items()})
+    json.dump(out, open(os.path.join(OUT, "sbprobe", f"sbdev_{corner}_{temp:g}.json"), "w"), indent=1)
+    print(out, flush=True)
+    return out
+
+
+SBMC_V = (3.135, 3.3, 3.465, 3.6)
+
+
+def sbmc_deck(seed, temp, bias, corner=None):
+    """dc_deck with the model libraries of a Monte Carlo run, AVDD from 3.6 V down to 3.0 V. corner None: typical with
+    afe_startup.head's seed (the PDK's statistical section, global process + per-device mismatch, resistors with
+    mismatch). A corner: that corner's models with the per-device mismatch only (the PDK's MOSFET subcircuits carry
+    it in every corner section: sw_stat_mismatch = 1, sw_stat_global stays 0)"""
+    import afe_startup as A
+    deck = dc_deck(corner or "typical", temp, bias)
+    if corner is None:
+        h0, h1 = A.head("typical", None, "lin", temp=27.0), A.head("typical", seed, "lin", temp=temp)
+        assert deck.count(h0) == 1 and "sw_stat_mismatch=1" in h1 and f"seed={seed}\n" in h1
+        deck = deck.replace(h0, h1)
+    else:
+        inc = f".include {A.P.PDK}/design.ngspice\n"
+        assert deck.count(inc) == 1 and "sw_stat" not in deck
+        deck = deck.replace(inc, inc + f".param sw_stat_mismatch=1\n.options seed={seed}\n")
+    return deck[:deck.index(".control")] + f".control\nset noaskquit\ndc vavdd 3.6 3.0 -0.015\nwrdata sb.csv v(xb.sb) v(xb.g1) i(v.xb.vib_gp)\nquit\n.endc\n.end\n"
+
+
+def sbmc_row(x):
+    """x: the wrdata table of sbmc_deck (AVDD falling). SB and the reference current at SBMC_V, the lowest AVDD with SB
+    above SB_KNEE"""
+    import numpy as np
+    assert x.shape[1] == 6 and len(x) == 41 and x[0, 0] > x[-1, 0], x.shape
+    va, sb, igp = x[::-1, 0], x[::-1, 1], x[::-1, 5]
+    knee = va[sb > SB_KNEE]
+    at = lambda y, v: float(np.interp(v, va, y))
+    r = {f"sb_{v:g}_mv": at(sb, v) * 1e3 for v in SBMC_V}
+    r.update({f"igp_{v:g}_ua": at(igp, v) * 1e6 for v in SBMC_V})
+    r.update(sb_knee_v=float(knee[0]) if len(knee) else None, igp_3v465_over_3v3=at(igp, 3.465) / at(igp, 3.3), igp_3v6_over_3v3=at(igp, 3.6) / at(igp, 3.3))
+    return r
+
+
+def run_sbmc(seeds, temps, variants, jobs, force, corner=None):
+    """Monte Carlo of the start-up node while the block runs: one seed is one draw of the whole deck. The rewrite splits
+    devices, so a seed is not the same die across the variants: the variants are compared as distributions"""
+    import numpy as np
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(job):
+        seed, temp, bias = job
+        d = os.path.join(OUT, "sbmc", f"mc{seed}_{temp:g}_{bias}" if corner is None else f"mm{corner}{seed}_{temp:g}_{bias}")
+        if force or not os.path.exists(os.path.join(d, "sb.csv")):
+            os.makedirs(d, exist_ok=True)
+            open(os.path.join(d, "tb.spice"), "w").write(decks[job])
+            r = subprocess.run(["ngspice", "-b", "tb.spice"], cwd=d, capture_output=True, text=True)
+            open(os.path.join(d, "run.log"), "w").write(r.stdout + r.stderr)
+        row = dict(seed=seed, temp=temp, bias=bias, corner=corner, ok=False)
+        try:
+            row.update(sbmc_row(np.loadtxt(os.path.join(d, "sb.csv"))), ok=True)
+        except Exception as e:                                  # a run that did not converge leaves no table
+            row["error"] = repr(e)[:200]
+        print(time.strftime("%m/%d %H:%M:%S"), row, flush=True)
+        return row
+
+    for temp in temps:
+        todo = [(s_, temp, b) for s_ in seeds for b in variants]
+        decks = {j: sbmc_deck(*j, corner=corner) for j in todo}  # built one after another: the netlist rewrite is not thread-safe
+        with ThreadPoolExecutor(jobs) as ex:
+            rows = list(ex.map(one, todo))
+        json.dump(rows, open(os.path.join(OUT, "sbmc", f"sbmc_{temp:g}.json" if corner is None else f"sbmm_{corner}_{temp:g}.json"), "w"), indent=1)
+        print(f"{temp:g} C: {len(rows)} runs, failed: {[(r['seed'], r['bias']) for r in rows if not r['ok']] or 'none'}", flush=True)
+
+
 # ----------------------------------------------------------------------------------
 def selftest():
     import numpy as np
@@ -415,19 +552,36 @@ def selftest():
     r5 = dc_row(t5, t5[::-1])
     assert abs(r5["sb_knee_v"] - 3.575) < 1e-9 and abs(r5["sb_3v6_mv"] - 420) < 1e-6 and abs(r5["sb_3v465_mv"] - 20) < 1e-6, r5
     assert abs(r5["igp_dev_3v6"] - 0.02) < 1e-9 and abs(r5["igp_dev_3v465"]) < 1e-9, r5
+    # the Monte Carlo row on a synthetic table: SB 20 mV up to 3.48 V and 500 mV from 3.495 V, the current 1 % per 0.3 V and 5 % more above the step
+    vm = np.round(3.6 - 0.015 * np.arange(41), 6)
+    sbm = np.where(vm > 3.49, 0.5, 0.02)
+    im = 10e-6 * (1 + (vm - 3.3) / 30) * np.where(vm > 3.49, 1.05, 1.0)
+    tm = np.column_stack([vm, sbm, vm, sbm * 0 + 0.8, vm, im])
+    r6 = sbmc_row(tm)
+    assert abs(r6["sb_knee_v"] - 3.495) < 1e-9 and abs(r6["sb_3.465_mv"] - 20) < 1e-9 and abs(r6["sb_3.6_mv"] - 500) < 1e-9, r6
+    assert abs(r6["igp_3v465_over_3v3"] - (1 + 0.165 / 30)) < 1e-12 and abs(r6["igp_3v6_over_3v3"] - 1.01 * 1.05) < 1e-12 and abs(r6["igp_3.3_ua"] - 10) < 1e-9, r6
+    assert sbmc_row(np.column_stack([vm, sbm * 0 + 0.02, vm, sbm, vm, im]))["sb_knee_v"] is None      # SB low everywhere: no knee
+    try:
+        sbmc_row(tm[::-1])                                                                              # AVDD rising: not this deck's table
+        raise SystemExit("selftest: a rising table was read")
+    except AssertionError:
+        pass
     print("selftest passed: the high deck has the networks, the probes and the reset codes; the report reads a start at 0.6 ms with its overshoot and flags a block that stays off; "
-          "the sweep's numbers match hand values, a second state on the way up shows as a difference, and a start-up node that leaves its low level is read with its AVDD")
+          "the sweep's numbers match hand values, a second state on the way up shows as a difference, and a start-up node that leaves its low level is read with its AVDD; "
+          "the Monte Carlo row reads the knee, SB and the current ratios of a synthetic table and refuses a rising one")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["run", "report", "dc", "selftest"])
+    ap.add_argument("cmd", choices=["run", "report", "dc", "sbprobe", "sbmc", "selftest"])
     ap.add_argument("set", nargs="?", choices=list(SETS))
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--temps", type=float, nargs="+", default=[-40.0, 27.0, 85.0, 125.0])
     ap.add_argument("--corners", nargs="+", default=list(CORNERS))
     ap.add_argument("--variants", nargs="+", default=list(ALL3), choices=["none", "nominal", "high", "hot", "cold"])
+    ap.add_argument("--seeds", type=int, default=50, help="sbmc: Monte Carlo seeds 1 to this number")
+    ap.add_argument("--mismatch-corner", choices=list(CORNERS), help="sbmc: this corner's models with per-device mismatch only")
     a = ap.parse_args()
     if a.cmd == "run":
         assert a.set, "run needs a set"
@@ -436,6 +590,13 @@ def main():
         report()
     elif a.cmd == "dc":
         run_dc(a.corners, a.temps, a.force, tuple(a.variants))
+    elif a.cmd == "sbmc":
+        run_sbmc(range(1, a.seeds + 1), a.temps, tuple(a.variants), a.jobs, a.force, a.mismatch_corner)
+    elif a.cmd == "sbprobe":
+        for c in a.corners:
+            for t in a.temps:
+                sb_probe(c, t, tuple(a.variants))
+                sb_devices(c, t)
     else:
         selftest()
 

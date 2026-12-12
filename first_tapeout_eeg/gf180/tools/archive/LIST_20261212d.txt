@@ -1,0 +1,7 @@
+# 12/12: finished output of the ninth round of the FGS audit, second part (item B6: the start-up node at -40 C with
+# its DC sweeps, power-on transients and Monte Carlo sets; the chopped AFE transients at five corners; the quantizer's
+# static threshold bench with the DVDD network of the layout, with the runs of the upper part of the ramp and the
+# first-strobe / later-strobe diagnostics). Internal disk at 29 GiB free before the move.
+gf180/tapeout/pex/runs/supply_r_start_sb
+gf180/tapeout/pex/runs/supply_r_chop_corner
+gf180/tapeout/pex/runs/supply_r_qtree

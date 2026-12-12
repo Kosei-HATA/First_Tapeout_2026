@@ -19,8 +19,10 @@ Figure 25 (the chopped AFE at the five corners, with each corner's bias levels o
   (c) gain, (d) two chopper periods at the corner with the largest ripple
 Figure 26 (the quantizer with its DVDD network as the layout has it):
   (a) the network: the trunk, the two row buses, the 31 comparators' wires, with the path resistance to each group
-  (b) the lowest level of DVDD at the comparators' groups, (c) the time from the strobe to each comparator's TH
-      transition, (d) the shift of the 31 thresholds, (e) the runs' numbers
+  (b) the lowest level of DVDD at the comparators' groups: at the strobes 2 to 33 (supply_r_qtree.py later) and at the
+      run's first strobe, which starts from the DC operating point and draws the most, (c) the time from the strobe to
+      each comparator's TH transition (U22 to U30 from the runs of the upper part of the ramp, where ngspice's 6-digit
+      times resolve 0.1 ns), (d) the shift of the 31 thresholds, (e) the runs' numbers
 
 Figure 27 (the analog supply pads' currents, item B2, with the blocks' currents of each corner and temperature):
   (a) the largest pad per corner and temperature, (b) with the networks against temperature, (c) pad by pad,
@@ -30,6 +32,15 @@ Figure 28 (the design manual's current limits by junction temperature against th
   (a) one via, (b) a 0.38 um wire, (c) the pad cell's bars: the limit against junction temperature with the places' currents,
   (d) the largest current over the limit at junction = ambient and ambient + DT, (e) the junction temperature at which
       each place's largest current equals the limit
+
+Figure 29 (the start-up node SB while the bias block runs: its pull-down XSU2 has its source behind one Via3, supply_r_start.py
+dc / sbprobe / sbmc and the -40 C power-on sets coldtop, overtop, coldtopmc):
+  (a) the pull-up current against AVDD and what XSU2 can sink per network, single devices at the worst corner and temperature
+  (b) SB against AVDD at that corner, (c) the reference current against its line through 2.0 to 3.3 V
+  (d) the pull-down's margin by corner and temperature, (e) SB at 3.465 V by corner and temperature
+  (f) Monte Carlo at -40 C: SB at 3.465 V (the PDK's statistical section around typical, and a corner with mismatch only)
+  (g) the same dies: the reference current at 3.465 V and 3.6 V against 3.3 V
+  (h) SB at the end of the -40 C power-on transients on the chip's deck
 
 usage: gf180/tools/venv310/bin/python figs_more9.py 23 SUPPLY_R_START_DIR OUTDIR
        gf180/tools/venv310/bin/python figs_more9.py 24 COLD_M40_DIR COLD_0_DIR ROUND8_SUPPLY_R_BIAS.json HOT_85_DIR OUTDIR
@@ -238,7 +249,7 @@ def fig29(sdir, sbdir, out):
     import supply_r_start as SS
     col = dict(COL, cold="#0f766e")
     mark = dict(MARK, cold="v")
-    lab = dict(LAB, cold="high x 0.78 (the metal's -40 C value)")
+    lab = {"none": "no supply resistance", "nominal": "nominal", "cold": "high x 0.78 (the metal at -40 C)", "high": "high (27 C values)", "hot": "high x 1.2 (the metal at 85 C)"}
     sweeps = {}
     for d in (os.path.join(sdir, "dc"), os.path.join(sbdir, "dc")):
         for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
@@ -248,7 +259,21 @@ def fig29(sdir, sbdir, out):
             dn, up = np.loadtxt(os.path.join(d, f, "down.csv")), np.loadtxt(os.path.join(d, f, "up.csv"))
             sweeps[(c, float(t), b)] = (dn, SS.dc_row(dn, up))
     tr = json.load(open(os.path.join(sbdir, "supply_r_start.json"))) if os.path.exists(os.path.join(sbdir, "supply_r_start.json")) else []
-    assert all(r["done"] for r in tr), [r["run"] for r in tr if not r["done"]]
+    tr = [r for r in tr if r["set"] in ("coldtop", "overtop", "coldtopmc")]        # a folder is listed under every set that holds its condition
+    assert all(r["done"] for r in tr) and len({r["run"] for r in tr}) == len(tr), [r["run"] for r in tr if not r["done"]]
+    mc = {}                                               # (kind, temp, bias): rows; kind "stat" (the PDK's statistical section) or a corner (mismatch only)
+    mdir = os.path.join(sbdir, "sbmc")
+    for f in sorted(os.listdir(mdir)) if os.path.isdir(mdir) else []:
+        if f.endswith(".json") and (f.startswith("sbmc_") or f.startswith("sbmm_")):
+            for r in json.load(open(os.path.join(mdir, f))):
+                if r["ok"]:
+                    mc.setdefault((r.get("corner") or "stat", r["temp"], r["bias"]), []).append(r)
+    devs = {}
+    pdir = os.path.join(sbdir, "sbprobe")
+    for f in sorted(os.listdir(pdir)) if os.path.isdir(pdir) else []:
+        if f.startswith("sbdev_") and f.endswith(".json"):
+            d_ = json.load(open(os.path.join(pdir, f)))
+            devs[(d_["corner"], d_["temp"])] = d_
     jsb, jgp = 2 * SS.DC_VEC.index("v(xb.sb)") + 1, 2 * SS.DC_VEC.index("i(v.xb.vib_gp)") + 1
     worst = max(((r["sb_3v465_mv"], k) for k, (_, r) in sweeps.items() if k[2] == "high"))
     wc, wt = worst[1][0], worst[1][1]
@@ -256,20 +281,50 @@ def fig29(sdir, sbdir, out):
     hot27 = max(r["sb_3v465_mv"] for (c, t, b), (_, r) in sweeps.items() if t >= 27)
     in_range = [r for r in tr if r["vdd"] < 3.47 and r.get("mc") is None]
     mcr = [r for r in tr if r.get("mc") is not None]
-    fig = plt.figure(figsize=(17.5, 10.6), layout="constrained")
-    gs = fig.add_gridspec(2, 2)
-    fig.suptitle(f"The start-up node SB while the bias block runs: its pull-down (XSU2, gate on G1, near threshold) has its source on the ground of the tail-reference diodes, behind one Via3 (B6).\n"
+    nk = lambda g, v: sum(1 for r in g if r["sb_knee_v"] is not None and r["sb_knee_v"] <= v + 1e-9)       # noqa: E731
+    mctxt = ""
+    kinds = [k for k in ("stat",) + CORNERS if any(q[0] == k for q in mc)]
+    kname = lambda k: "process + mismatch around typical" if k == "stat" else f"{k} corner + mismatch"      # noqa: E731
+    if mc:
+        g = lambda k, t, b: mc.get((k, t, b), [])                                                             # noqa: E731
+        allr = [r for v in mc.values() for r in v]
+        mctxt = "\nMonte Carlo of the bias block, dies with SB above " + f"{SS.SB_KNEE:g} V at or below 3.465 V:\n    " + ";\n    ".join(
+            f"{kname(k)}, {t:g} C: " + ", ".join(f"{nk(g(k, t, b), 3.465)} of {len(g(k, t, b))} ({lab[b].split(' (')[0]})" for b in ("none", "nominal", "cold", "high") if g(k, t, b))
+            for k in kinds for t in (-40.0, 27.0) if any(q[0] == k and q[1] == t for q in mc))
+        cl = [r for (k, t, b), v in mc.items() if b != "high" for r in v]
+        mctxt += (f".\nThe reference current at 3.465 V against 3.3 V is {min(r['igp_3v465_over_3v3'] for r in cl):.4f} to {max(r['igp_3v465_over_3v3'] for r in cl):.4f} x in every die without the 27 C high values at -40 C, "
+                  f"and up to {max(r['igp_3v465_over_3v3'] for r in allr):.4f} x with them.")
+    fig = plt.figure(figsize=(25.5, 12.6), layout="constrained")
+    gs = fig.add_gridspec(2, 4)
+    fig.suptitle(f"The start-up node SB while the bias block runs: its pull-down (XSU2, gate on G1, close to weak inversion) has its source on the ground of the tail-reference diodes, behind one Via3 (B6).\n"
                  f"In the cold and at the top of the supply range the via's drop takes XSU2's drive: at {wc}, {wt:g} C with the high resistance SB is {w['sb_3v465_mv']:.0f} mV at 3.465 V "
-                 f"(no resistance {sweeps[(wc, wt, 'none')][1]['sb_3v465_mv']:.0f} mV, nominal {sweeps[(wc, wt, 'nominal')][1]['sb_3v465_mv']:.0f} mV)\n"
-                 f"and passes {SS.SB_KNEE:g} V from {w['sb_knee_v']:.3f} V on; at 3.6 V (outside the range) the start-up branch conducts again and the reference current is {w['igp_dev_3v6'] * 100:+.1f} % off its line.\n"
+                 f"(no resistance {sweeps[(wc, wt, 'none')][1]['sb_3v465_mv']:.0f} mV, nominal {sweeps[(wc, wt, 'nominal')][1]['sb_3v465_mv']:.0f} mV) "
+                 f"and passes {SS.SB_KNEE:g} V from {w['sb_knee_v']:.3f} V on;\nat 3.6 V (outside the range) the start-up branch conducts again and the reference current is {w['igp_dev_3v6'] * 100:+.1f} % off its line. "
                  f"Inside the range (3.135 to 3.465 V) the reference current is unchanged ({w['igp_dev_3v465'] * 100:+.2f} % at 3.465 V, as without resistance); at 27 C and above SB stays below {hot27:.0f} mV."
-                 + (f" Power-on transients at -40 C, 3.465 V: {len(in_range)} corner runs" + (f" and {len(mcr)} Monte Carlo runs" if mcr else "") + ", all start." if tr else ""),
+                 + mctxt
+                 + (f"\nPower-on transients at -40 C, 3.465 V on the chip's deck: {len(in_range)} corner runs" + (f" and {len(mcr)} Monte Carlo runs" if mcr else "") + ", all start." if tr else ""),
                  x=0.01, ha="left", fontsize=12, fontweight="medium")
     lines = [(wt, b, "-", 2.0 if b in ("none", "high") else 1.4) for b in ("none", "nominal", "cold", "high") if (wc, wt, b) in sweeps]
     lines += [(t, "high", ls, 1.2) for t, ls in ((-20.0, "-."), (0.0, "--"), (27.0, ":")) if (wc, t, "high") in sweeps]
-    for k, (title, ylab) in enumerate(((f"(a) SB against AVDD, {wc} corner (the bias block alone at DC)", "mV"),
-                                       (f"(b) Reference current against its straight line through 2.0 to 3.3 V, {wc} corner", "%"))):
-        ax = fig.add_subplot(gs[0, k])
+    # (a) the two sides of the node as single devices
+    ax = fig.add_subplot(gs[0, 0])
+    dv = devs.get((wc, wt))
+    if dv:
+        va = [float(v) for v in dv["pullup_ua"]]
+        ax.axvspan(3.135, 3.465, color="#e2e8f0", alpha=0.6, lw=0)
+        ax.plot(va, list(dv["pullup_ua"].values()), "-o", color=INK, lw=2, ms=5, label="pull-up (2 x PMOS W1/L50 in series)")
+        for b in ("none", "nominal", "cold", "high"):
+            if b in dv["xsu2_ua"]:
+                ax.axhline(dv["xsu2_ua"][b], color=col[b], lw=1.6, ls="--")
+                ax.text(3.137, dv["xsu2_ua"][b] + 0.012, f"XSU2 can sink {dv['xsu2_ua'][b]:.2f} uA: {lab[b].split(' (')[0]} (VGS {dv['xsu2_vgs_mv'][b]:.0f} mV)", fontsize=8, color=col[b])
+        ax.set_ylim(0.7, max(dv["xsu2_ua"].values()) * 1.08)
+        ax.legend(loc="lower right", fontsize=8)
+    ax.set_xlabel("AVDD (V); shaded: the supply range 3.3 V +- 5 %")
+    ax.set_ylabel("uA")
+    ax.set_title(f"(a) The two sides of SB as single devices, {wc}, {wt:g} C")
+    for k, (title, ylab) in enumerate(((f"(b) SB against AVDD, {wc} corner (the bias block alone at DC)", "mV"),
+                                       (f"(c) Reference current against its line through 2.0 to 3.3 V, {wc}", "%"))):
+        ax = fig.add_subplot(gs[0, k + 1])
         ax.axvspan(3.135, 3.465, color="#e2e8f0", alpha=0.6, lw=0)
         for t, b, ls, lw in lines:
             dn, _ = sweeps[(wc, t, b)]
@@ -281,15 +336,33 @@ def fig29(sdir, sbdir, out):
                 i = dn[::-1, jgp]
                 fit = (v >= 2.0) & (v <= 3.3 + 1e-9)
                 y = (i[m] / np.polyval(np.polyfit(v[fit], i[fit], 1), v[m]) - 1) * 100
-            ax.plot(v[m], y, color=col[b], ls=ls, lw=lw, label=f"{lab[b].split(':')[0]}, {t:g} C")
+            ax.plot(v[m], y, color=col[b], ls=ls, lw=lw, label=f"{lab[b].split(' (')[0]}, {t:g} C")
         ax.set_xlabel("AVDD (V); shaded: the supply range 3.3 V +- 5 %")
         ax.set_ylabel(ylab)
         ax.set_title(title)
         if k == 0:
             ax.axhline(SS.SB_KNEE * 1e3, color=MUTED, lw=0.8, ls=":")
-            ax.text(2.62, SS.SB_KNEE * 1e3 + 12, f"{SS.SB_KNEE:g} V (the level counted as leaving the low state)", fontsize=8, color=INK2)
+            ax.text(2.62, SS.SB_KNEE * 1e3 + 12, f"{SS.SB_KNEE:g} V (counted as leaving the low level)", fontsize=8, color=INK2)
             ax.legend(loc="upper left", bbox_to_anchor=(0.0, 0.92), fontsize=8)
-    # (c) SB at 3.465 V over corners and temperatures
+    # (d) the margin by corner and temperature
+    ax = fig.add_subplot(gs[0, 3])
+    dt = sorted({k[1] for k in devs})
+    for b, dx in (("none", -0.27), ("nominal", -0.09), ("cold", 0.09), ("high", 0.27)):
+        for c in CORNERS:
+            pts = [(dt.index(t) + dx, devs[(c, t)]["xsu2_ua"][b] / devs[(c, t)]["pullup_ua"]["3.465"]) for t in dt if (c, t) in devs and b in devs[(c, t)]["xsu2_ua"]]
+            if pts:
+                ax.plot(*zip(*pts), mark[b], color=col[b], ms=7 if c == wc else 4.5, mec="white", mew=0.5, alpha=1.0 if c == wc else 0.7)
+    ax.axhline(1.0, color=MUTED, lw=0.8, ls=":")
+    if dt:
+        ax.set_xticks(range(len(dt)), [f"{t:g} C" for t in dt])
+        ax.text(len(dt) - 0.55, 0.955, "below 1: SB is not held low", fontsize=8, color=INK2, ha="right", va="top")
+    ax.set_yscale("log")
+    ax.set_ylim(0.85, 7)
+    ax.set_yticks([1, 1.5, 2, 3, 5], ["1", "1.5", "2", "3", "5"])
+    ax.minorticks_off()
+    ax.set_ylabel("XSU2's current in saturation / pull-up current at 3.465 V")
+    ax.set_title(f"(d) Margin of the pull-down, corners (large markers: {wc})")
+    # (e) SB at 3.465 V over corners and temperatures
     ax = fig.add_subplot(gs[1, 0])
     temps = sorted({t for (_, t, _) in sweeps})
     for b, dx in (("none", -0.27), ("nominal", -0.09), ("cold", 0.09), ("high", 0.27)):
@@ -301,10 +374,39 @@ def fig29(sdir, sbdir, out):
     ax.axhline(SS.SB_KNEE * 1e3, color=MUTED, lw=0.8, ls=":")
     ax.set_xticks(range(len(temps)), [f"{t:g} C" for t in temps])
     ax.set_ylabel("mV at AVDD = 3.465 V (log scale)")
-    ax.set_title(f"(c) SB at the top of the supply range, every corner (large markers: {wc})")
+    ax.set_title(f"(e) SB at the top of the supply range, corners (large markers: {wc})")
     ax.legend(handles=[Line2D([], [], color=col[b], marker=mark[b], ls="none", ms=6.5, label=lab[b]) for b in ("none", "nominal", "cold", "high")], loc="upper right", fontsize=8)
-    # (d) the power-on transients in the cold
+    # (f) Monte Carlo: SB at 3.465 V, share of dies (-40 C)
     ax = fig.add_subplot(gs[1, 1])
+    for k, ls in zip(kinds, ("-", "--", ":")):
+        for b in ("none", "nominal", "cold", "high"):
+            g = sorted(r["sb_3.465_mv"] for r in mc.get((k, -40.0, b), []))
+            if g:
+                ax.step(g, (np.arange(len(g)) + 1) / len(g) * 100, where="post", color=col[b], ls=ls, lw=1.8 if k == "stat" else 1.3)
+    if mc:
+        ax.set_xscale("log")
+        ax.axvline(SS.SB_KNEE * 1e3, color=MUTED, lw=0.8, ls=":")
+        nd = sorted({len(v) for (k, t, b), v in mc.items() if t == -40.0})
+        ax.legend(handles=[Line2D([], [], color=INK2, ls=ls, lw=1.6, label=kname(k)) for k, ls in zip(kinds, ("-", "--", ":"))],
+                  loc="lower right", fontsize=8, title=f"colors as in (e); {' / '.join(str(n) for n in nd)} dies per curve", title_fontsize=8)
+    ax.set_xlabel("SB at AVDD = 3.465 V (mV, log scale)")
+    ax.set_ylabel("% of the dies at or below")
+    ax.set_title("(f) Monte Carlo at -40 C: SB at the top of the supply range")
+    # (g) Monte Carlo: the reference current's change with AVDD (-40 C)
+    ax = fig.add_subplot(gs[1, 2])
+    cases = [(k, b) for k in kinds for b in ("none", "nominal", "cold", "high") if (k, -40.0, b) in mc]
+    for i, (k, b) in enumerate(cases):
+        g = mc[(k, -40.0, b)]
+        ax.plot([i - 0.16] * len(g), [(r["igp_3v465_over_3v3"] - 1) * 100 for r in g], "o", color=col[b], ms=3.5, alpha=0.6, mec="none")
+        ax.plot([i + 0.16] * len(g), [(r["igp_3v6_over_3v3"] - 1) * 100 for r in g], "o", color=col[b], ms=3.5, mfc="none", mew=0.8, alpha=0.8)
+    if cases:
+        ax.set_xticks(range(len(cases)), [f"{lab[b].split(' (')[0].replace('no supply resistance', 'none')}\n{'around typ.' if k == 'stat' else k + ' + mm'}" for k, b in cases], fontsize=7.5)
+        ax.legend(handles=[Line2D([], [], color=INK2, marker="o", ls="none", ms=5, label="3.465 V against 3.3 V (inside the range)"),
+                           Line2D([], [], color=INK2, marker="o", mfc="none", ls="none", ms=5, label="3.6 V against 3.3 V (outside the range)")], loc="upper left", fontsize=8)
+    ax.set_ylabel("change of the reference current (%)")
+    ax.set_title("(g) Monte Carlo at -40 C: reference current against 3.3 V, die by die")
+    # (h) the power-on transients in the cold
+    ax = fig.add_subplot(gs[1, 3])
     groups = [(f"{c}\n3.465 V", [r for r in in_range if r["corner"] == c]) for c in CORNERS]
     groups += [(f"MC\n3.465 V\n{len({r['mc'] for r in mcr})} seeds", mcr)] if mcr else []
     groups += [(f"{c}\n3.6 V\n(outside)", [r for r in tr if r["vdd"] > 3.47 and r["corner"] == c and r.get("mc") is None]) for c in ("typical", "sf")]
@@ -318,14 +420,14 @@ def fig29(sdir, sbdir, out):
         ax.axhline(SS.SB_KNEE * 1e3, color=MUTED, lw=0.8, ls=":")
         ax.set_xticks(range(len(groups)), [g[0] for g in groups], fontsize=8)
     ax.set_ylabel("SB at the end of the run, mV (log scale)")
-    ax.set_title("(d) Power-on transients at -40 C on the chip's deck (1 ms ramp): SB after the block has started")
-    fig.supxlabel("(a)-(c): supply_r_start.py dc (the extracted eeg_bias in the chip's state with its networks, AVDD swept 3.6 -> 0.6 V and back; -40 C sweeps with the 27 C resistance values are the high side of an estimate, "
-                  "high x 0.78 is the metal's value at -40 C).\n(d): afe_startup.py's power-on deck with the networks (sets coldtop, overtop, coldtopmc). The documents evaluate at 27 C: every point here is a sensitivity point. Common to FGS and r15",
+    ax.set_title("(h) Power-on transients at -40 C on the chip's deck: SB after the start")
+    fig.supxlabel("(a), (d): supply_r_start.py sbprobe (schematic devices on the PDK models at the gate and source levels read in the extracted block; a diagnostic). (b), (c), (e)-(g): supply_r_start.py dc / sbmc (the extracted eeg_bias in the chip's state with its networks;\n"
+                  "-40 C runs with the 27 C resistance values are the high side of an estimate, high x 0.78 is the metal's value at -40 C). "
+                  "(h): afe_startup.py's power-on deck with the networks (sets coldtop, overtop, coldtopmc). The documents evaluate at 27 C: the other temperatures are sensitivity points. Common to FGS and r15",
                   x=0.99, ha="right", fontsize=8, color=MUTED)
     p = os.path.join(out, "gf180_fgs_29_startup_node_cold.png")
     fig.savefig(p)
     print("wrote", p)
-
 
 V4 = (("none", "none", "local"), ("nominal", "nominal", "local"), ("high", "high", "global"), ("hot", "hot", "global"))     # bias networks, OTA1 / trunk networks, bulks
 
@@ -431,7 +533,58 @@ def fig26(ladjson, qjson, out):
     """the quantizer with its DVDD network"""
     lad = json.load(open(ladjson))
     pl = lad["places"]["DVDD quantizer"]
-    q = [r for r in json.load(open(qjson)) if r["ok"] and not r["ramp"]]
+    allq = [r for r in json.load(open(qjson)) if r["ok"]]
+    q = [r for r in allq if not r["ramp"]]
+    # ngspice prints a measured time with 6 digits: 0.1 ns below 100 us, 1 ns from there on. U22 to U30 decide after 100 us of the full
+    # ramp; supply_r_qtree.py --ramp 0.019 0.051 runs the upper part alone (every time below 100 us) and their delays are taken from it
+    ident = lambda r: (r["case"], r["temp"], r["bias"], r["tree"], r["cap"], r.get("avss_r") or 0)                                     # noqa: E731
+    num = lambda r: (r.get("tmax"), r.get("solver"))                                                                                   # noqa: E731
+    uppers = {}
+    for r in allq:
+        if r["ramp"] == [0.019, 0.051]:
+            uppers.setdefault(ident(r), []).append(r)
+
+    class _Upper:
+        """the upper-ramp run of a full-ramp run: the same step and solver where there is one"""
+        def get(self, r):
+            c = uppers.get(ident(r), [])
+            c = [x for x in c if num(x) == num(r)] or c
+            return c[0] if c else None
+    upper = _Upper()
+    arr = lambda r, k: np.array([np.nan if x is None else x for x in r[k]], float)                                                     # noqa: E731
+    # the first strobe against the later ones (supply_r_qtree.py later, on the upper-ramp runs' decks): a run's lowest DVDD and its
+    # current peak are minima over the whole run, which starts from the DC operating point: its first strobe draws the most
+    ldir = os.path.join(os.path.dirname(qjson), "later")
+    later_by = {}
+    for x in json.load(open(qjson)):
+        f = os.path.join(ldir, x["job"], "res.json")
+        if x["ok"] and x["ramp"] == [0.019, 0.051] and os.path.exists(f):
+            y = json.load(open(f))
+            if y["ok"]:
+                later_by.setdefault(ident(x), y)
+    later_of = lambda r: later_by.get(ident(r))                                                                                        # noqa: E731
+
+    def delays(r):
+        """ns per comparator and whether U22 to U30 come from the upper-ramp run"""
+        d = arr(r, "delay_s") * 1e9
+        u = upper.get(r)
+        if u is None:
+            return d, False
+        late = np.isfinite(arr(u, "thr_v"))
+        assert list(np.nonzero(late)[0]) == list(range(22, 31)), (u["job"], np.nonzero(late)[0])
+        d[late] = (arr(u, "delay_s") * 1e9)[late]
+        return d, True
+
+    def delay_diff(r, b):
+        """the delays against the baseline's at the same strobe: U22 to U30 between the two upper-ramp runs where both exist"""
+        same = arr(r, "strobe_index") == arr(b, "strobe_index")
+        dd = (arr(r, "delay_s") - arr(b, "delay_s")) * 1e9
+        u, ub = upper.get(r), upper.get(b)
+        if u is not None and ub is not None:
+            late = np.isfinite(arr(u, "thr_v"))
+            dd[late] = ((arr(u, "delay_s") - arr(ub, "delay_s")) * 1e9)[late]
+            same[late] = (arr(u, "strobe_index") == arr(ub, "strobe_index"))[late]
+        return dd[same]
     summ = lad["summary"]
     units = pl["units"]
     wires = {w["node"]: w for w in pl["wires"]}
@@ -477,10 +630,12 @@ def fig26(ladjson, qjson, out):
     typ = [r for r in q if r["case"] == "typical" and r["temp"] == 27]
     wn = [r for r in q if r["tree"] not in ("none", "zero")]
     cap_ns = 1e9 * q[0]["capture_s"]
-    worst_d = max(wn, key=lambda r: max(x for x in r["delay_s"] if x is not None)) if wn else None
+    worst_d = max(wn, key=lambda r: np.nanmax(delays(r)[0])) if wn else None
     moved = max((r["against"]["differing"] for r in wn if "against" in r), default=0)
     shift = max((r["against"]["max_mv"] for r in wn if "against" in r), default=0.0)
-    lowest = min((min(r["vmin"].values()), r) for r in wn if r.get("vmin")) if wn else None
+    lowest = min(((min(r["vmin"].values()), r) for r in wn if r.get("vmin")), key=lambda x: x[0]) if wn else None
+    lows_later = [(min(later_of(r)["vlater"].values()), r) for r in wn if later_of(r) and later_of(r)["vlater"]]
+    lowest_later = min(lows_later, key=lambda x: x[0]) if lows_later else None
     fig = plt.figure(figsize=(21.5, 12.0), layout="constrained")
     gs = fig.add_gridspec(2, 4, height_ratios=[1.05, 1.0], width_ratios=[1.25, 1.0, 1.0, 1.0])
     fig.suptitle(f"Quantizer with its DVDD network as the layout has it: behind the single Via3 a Metal3 trunk {trunk['width_um']:g} um wide and {trunk['length_um']:.0f} um long ({trunk['squares_between_taps']:.0f} squares),\none Metal4 bus per row "
@@ -488,8 +643,10 @@ def fig26(ladjson, qjson, out):
                  f"{summ['nominal']['path_ohm_range'][0]:.0f}-{summ['nominal']['path_ohm_range'][1]:.0f} ohm (nominal) / {summ['high']['path_ohm_range'][0]:.0f}-{summ['high']['path_ohm_range'][1]:.0f} ohm (high) from the pin to a comparator's devices;\n"
                  f"with all comparators drawing alike the shared part acts as {summ['nominal']['equal_current_ohm_range'][0]:.0f}-{summ['nominal']['equal_current_ohm_range'][1]:.0f} / "
                  f"{summ['high']['equal_current_ohm_range'][0]:.0f}-{summ['high']['equal_current_ohm_range'][1]:.0f} ohm in the whole current (round 8 had put 15 / 45 ohm there: the vias alone)."
-                 + (f"\nWith the network in the static threshold bench: local DVDD falls to {lowest[0]:.2f} V at a strobe ({name(lowest[1])}, {lowest[1]['case']}); at most {moved} of 31 thresholds move, by {shift:.1f} mV at most; thermometer bubbles "
-                    f"{sum(r['bubble_strobes'] for r in wn)};\nthe slowest TH transition at a threshold crossing takes {max(x for x in worst_d['delay_s'] if x is not None) * 1e9:.2f} ns "
+                 + (f"\nWith the network in the static threshold bench: local DVDD falls to {lowest[0]:.2f} V at a run's first strobe ({name(lowest[1])}, {lowest[1]['case']})"
+                    + (f" and to {lowest_later[0]:.2f} V at the later ones ({lowest_later[1]['case']})" if lowest_later else "")
+                    + f"; at most {moved} of 31 thresholds move, by {shift:.1f} mV at most; thermometer bubbles "
+                    f"{sum(r['bubble_strobes'] for r in wn)};\nthe slowest TH transition at a threshold crossing takes {np.nanmax(delays(worst_d)[0]):.2f} ns "
                     f"({name(worst_d)}, {worst_d['case']}{'' if worst_d['temp'] == 27 else f', {worst_d[chr(116) + chr(101) + chr(109) + chr(112)]:g} C'}) against the capture {cap_ns:.1f} ns after the strobe." if wn else ""),
                  x=0.01, ha="left", fontsize=12, fontweight="medium")
     fig.supxlabel("(a): supply_ladder_quant.py on FGS.gds (every via a resistor, wires and buses cut at their vias; wider shapes one node, so the values are a lower bound). (b)-(e): supply_r_qtree.py: adc_block_mc.py's static threshold bench (eeg_quantizer and eeg_bias extracted,\n"
@@ -528,15 +685,15 @@ def fig26(ladjson, qjson, out):
         ya, yb = (float(n.split("_at_")[1].replace("p", ".")) for n in r[:2])
         ax.annotate(f"{r[4]:.0f} sq\n{r[4] * 0.09:.0f} / {r[4] * 0.104:.0f} ohm", ((trunk["box_um"][0] + trunk["box_um"][2]) / 2, (ya + yb) / 2), xytext=(-8, 0), textcoords="offset points", ha="right", va="center", fontsize=7.5, color=INK2)
     for b in buses:
-        ax.annotate(f"row bus, Metal4: 1.0 um wide over the comparators, 0.38 um from there to the trunk ({b['squares_between_taps']:.0f} squares in all)", ((b["box_um"][0] + b["box_um"][2]) / 2, (b["box_um"][1] + b["box_um"][3]) / 2),
-                    xytext=(0, -11 if b["box_um"][1] < 1700 else 9), textcoords="offset points", ha="center", va="center", fontsize=7.5, color=INK2)
+        ax.annotate(f"row bus, Metal4: 1.0 um wide over the comparators,\n0.38 um from there to the trunk ({b['squares_between_taps']:.0f} squares in all)", ((b["box_um"][0] + b["box_um"][2]) / 2, (b["box_um"][1] + b["box_um"][3]) / 2),
+                    xytext=(0, -15 if b["box_um"][1] < 1700 else 15), textcoords="offset points", ha="center", va="center", fontsize=7.5, color=INK2)
     ax.set_aspect("equal")
     ax.set_xlim(2285, 2805)
-    ax.set_ylim(1560, 2010)
+    ax.set_ylim(1535, 2035)
     ax.set_xlabel("x (um)")
     ax.set_ylabel("y (um)")
     ax.grid(False)
-    ax.set_title("(a) The DVDD network of the 31 comparators (to scale). Squares: latch cell's tap,\ncircles: logic cell's tap; colour and numbers: ohm from the pin to the latch cell (nominal / high)")
+    ax.set_title("(a) The DVDD network of the 31 comparators (to scale).\nSquares: latch cell's tap, circles: logic cell's tap;\ncolour and numbers: ohm from the pin to the latch cell (nominal / high)")
     # (b) lowest local DVDD
     ax = fig.add_subplot(gs[0, 1])
     keys = [("u0_latch", "U0\nlatch"), ("u0_logic", "U0\nlogic"), ("u15_latch", "U15\nlatch"), ("u15_logic", "U15\nlogic"), ("u16_latch", "U16\nlatch"), ("u16_logic", "U16\nlogic"),
@@ -544,13 +701,19 @@ def fig26(ladjson, qjson, out):
     for r in wn:
         c, m = sty(r)
         hollow = r["case"] != "typical" or r["temp"] != 27
-        ax.plot(range(len(keys)), [r["vmin"][k] for k, _ in keys], m, color=c, ms=6.5, mfc="white" if hollow else c, mec=c if hollow else "white", mew=1.0 if hollow else 0.6, ls="-", lw=0.5, alpha=0.9,
-                label=name(r) + ("" if not hollow else f" ({r['case']}{'' if r['temp'] == 27 else f', {r[chr(116) + chr(101) + chr(109) + chr(112)]:g} C'})"))
+        lab = name(r) + ("" if not hollow else f" ({r['case']}{'' if r['temp'] == 27 else f', {r[chr(116) + chr(101) + chr(109) + chr(112)]:g} C'})")
+        lt = later_of(r)
+        if lt is None:
+            ax.plot(range(len(keys)), [r["vmin"][k] for k, _ in keys], m, color=c, ms=4.5, mfc="white", mec=c, mew=0.8, ls=":", lw=0.6, alpha=0.6, label=lab + " (first strobe only)")
+            continue
+        ax.plot(range(len(keys)), [lt["vlater"][k] for k, _ in keys], m, color=c, ms=6.5, mfc="white" if hollow else c, mec=c if hollow else "white", mew=1.0 if hollow else 0.6, ls="-", lw=0.5, alpha=0.9, label=lab)
+        ax.plot(range(len(keys)), [r["vmin"][k] for k, _ in keys], m, color=c, ms=3.5, mfc="white", mec=c, mew=0.6, ls=":", lw=0.6, alpha=0.5)
     ax.axhline(3.3, color=MUTED, lw=0.8, ls=":")
     ax.set_xticks(range(len(keys)), [lab for _, lab in keys], fontsize=7.5)
     ax.set_ylabel("V")
-    ax.set_title("(b) Lowest level of DVDD at the comparators' groups during the run\n(U0, U16: farthest from the trunk; U15, U30: nearest)")
-    ax.legend(loc="lower left", fontsize=6.8)
+    ax.set_title("(b) Lowest DVDD at the comparators' groups:\nstrobes 2-33 of the upper ramp (markers) and the run's\nfirst strobe, from the DC operating point (small, dotted)")
+    ax.set_ylim(top=4.15)
+    ax.legend(loc="upper left", fontsize=6.6)
     # (c) TH delay at the threshold crossing
     ax = fig.add_subplot(gs[0, 2])
     k = np.arange(31)
@@ -558,13 +721,16 @@ def fig26(ladjson, qjson, out):
         if r["tree"] == "zero":
             continue
         c, m = sty(r)
-        ax.plot(k, [np.nan if x is None else x * 1e9 for x in r["delay_s"]], m, color=c, ms=5.5, mec="white", mew=0.5, ls="-", lw=0.5, alpha=0.9, label=name(r))
+        dly, again = delays(r)
+        ax.plot(k, dly, m, color=c, ms=5.5, mec="white", mew=0.5, ls="-", lw=0.5, alpha=0.9, label=name(r) + ("" if again else " (U22-U30 in 1 ns steps)"))
     ax.axhline(cap_ns, color=HOT, lw=1.0, ls="--")
     ax.text(30.3, cap_ns * 0.93, f"the digital side takes TH {cap_ns:.1f} ns after the strobe", ha="right", va="top", fontsize=8, color=INK2)
     ax.set_yscale("log")
     ax.set_ylim(1, 100)
     ax.set_xlabel("comparator (0-30)")
     ax.set_ylabel("ns from the strobe to TH crossing half the supply (log scale)")
+    ax.axvspan(21.5, 30.5, color="#f1f5f9", zorder=0)
+    ax.text(26, 1.08, "U22-U30: read on the upper part\nof the ramp alone (0.1 ns steps)", ha="center", va="bottom", fontsize=7, color=INK2)
     ax.set_title("(c) Each comparator's TH transition at the strobe where its decision\nchanges (input within 0.2 mV of its threshold), typical, 27 C")
     ax.legend(loc="center left", fontsize=6.8)
     # (d) threshold shifts
@@ -587,21 +753,24 @@ def fig26(ladjson, qjson, out):
     # (e) the runs
     ax = fig.add_subplot(gs[1, :])
     ax.axis("off")
-    head = ("corner, temperature", "bias block", "DVDD network", "well cap.", "ground via\n(ohm)", "solver,\nmax step", "I(DVDD) avg\n(uA)", "I(DVDD) peak\n(mA)", "lowest DVDD (V):\nfarthest / nearest latch", "before the next\nstrobe, U0 (V)",
+    head = ("corner, temperature", "bias block", "DVDD network", "well cap.", "ground via\n(ohm)", "solver,\nmax step", "I(DVDD) avg\n(uA)", "I(DVDD) peak (mA):\nfirst strobe / later", "lowest DVDD (V) at U16's latch:\nfirst strobe / later", "before the next\nstrobe, U0 (V)",
             "moved thresholds\n(of 31) / max (mV)", "bubbles", "TH delay (ns):\nmedian / max", "against the bench (ns):\nmedian, range", "max delay /\ncapture")
     rows_ = [head]
     order = {"none": 0, "zero": 1, "nominal": 2, "high": 3, "hot": 4}
     for r in sorted(q, key=lambda r: (CORNERS.index(r["case"]), r["temp"], ["bench", "none", "nominal", "high"].index(r["bias"]), order[r["tree"]], r["cap"], r.get("avss_r") or 0, r.get("solver") or "", r.get("tmax") or "")):
-        dl = np.array([np.nan if x is None else x for x in r["delay_s"]], float) * 1e9
+        dl, again = delays(r)
         ag, vm = r.get("against"), r.get("vmin") or {}
+        b = base_of(r)
+        dd = delay_diff(r, b) if b is not None and b is not r else None
+        lt = later_of(r)
         rows_.append((f"{r['case']}, {r['temp']:g} C", {"bench": "bench", "none": "chip state", "nominal": "networks nom.", "high": "networks high"}[r["bias"]],
                       {"none": "-", "zero": "x 1e-4", "nominal": "nominal", "high": "high", "hot": "hot"}[r["tree"]], "-" if r["tree"] == "none" else {"local": "at the groups", "pin": "on the pin"}[r["cap"]],
                       f"{r['avss_r']:g}" if r.get("avss_r") else "-", ("sparse" if r.get("solver") == "sparse" else "KLU") + ", " + (r.get("tmax") or "2n").replace("n", " ns"),
-                      f"{r['idvdd_a'] * 1e6:.1f}", f"{r['idvdd_pk_a'] * 1e3:.2f}",
-                      "-" if not vm else f"{min(vm['u0_latch'], vm['u16_latch']):.3f} / {min(vm['u15_latch'], vm['u30_latch']):.3f}", "-" if r.get("vpre_u0") is None else f"{r['vpre_u0']:.4f}",
-                      "baseline" if not ag else f"{ag['differing']} / {ag['max_mv']:.2f}", str(r["bubble_strobes"]), f"{np.nanmedian(dl):.2f} / {np.nanmax(dl):.2f}",
-                      "-" if not ag or not ag.get("delay_diff_ns") else f"{ag['delay_diff_ns']['median']:+.2f}, {ag['delay_diff_ns']['min']:+.2f} to {ag['delay_diff_ns']['max']:+.2f}",
-                      f"{r['delay_max_over_capture'] * 100:.1f} %"))
+                      f"{r['idvdd_a'] * 1e6:.1f}", f"{r['idvdd_pk_a'] * 1e3:.2f} / " + ("-" if lt is None else f"{lt['ipk_later_a'] * 1e3:.2f}"),
+                      "-" if not vm else f"{vm['u16_latch']:.3f} / " + ("-" if lt is None else f"{lt['vlater']['u16_latch']:.3f}"), "-" if r.get("vpre_u0") is None else f"{r['vpre_u0']:.4f}",
+                      "baseline" if not ag else f"{ag['differing']} / {ag['max_mv']:.2f}", str(r["bubble_strobes"]), f"{np.nanmedian(dl):.2f} / {np.nanmax(dl):.2f}" + ("" if again else " *"),
+                      "-" if dd is None or not len(dd) else f"{np.median(dd):+.2f}, {dd.min():+.2f} to {dd.max():+.2f}",
+                      f"{np.nanmax(dl) / cap_ns * 100:.1f} %"))
     tb = ax.table(cellText=rows_, loc="upper center", cellLoc="left", colWidths=[0.075, 0.07, 0.06, 0.065, 0.05, 0.06, 0.055, 0.06, 0.095, 0.075, 0.085, 0.045, 0.075, 0.115, 0.06])
     tb.auto_set_font_size(False)
     tb.set_fontsize(8)
@@ -611,7 +780,8 @@ def fig26(ladjson, qjson, out):
         if rr == 0:
             cell.set_height(cell.get_height() * 1.7)
             cell.set_text_props(color=INK, fontweight="medium")
-    ax.set_title("(e) Every run (moved: thresholds that differ from the bench at the same corner and temperature without the network; delay: the time from the strobe to the comparator's own TH transition)", loc="left")
+    ax.set_title("(e) Every run (moved: thresholds that differ from the bench at the same corner and temperature without the network; delay: the time from the strobe to the comparator's own TH transition; "
+                 "*: U22-U30 read in 1 ns steps, no run of the upper part of the ramp; first strobe: of the full ramp, later: strobes 2-33 of the upper part)", loc="left")
     p = os.path.join(out, "gf180_fgs_26_quantizer_dvdd_tree.png")
     fig.savefig(p)
     print("wrote", p)

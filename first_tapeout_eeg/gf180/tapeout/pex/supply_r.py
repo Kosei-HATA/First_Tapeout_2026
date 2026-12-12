@@ -94,7 +94,11 @@ OUT = os.path.join(HERE, "runs", "supply_r")
 RB = 1e5                 # ohm per tap contact between a network node and the local bulk node
 # corner index of the ladder's values, scale. zero: x 1e-4 (with x 1e-6 the 1e-8 ohm resistors cost the solver its
 # accuracy: the supply current through the 0 V source came out 1.5 uA off at unchanged node voltages)
-RMODEL = {"zero": (0, 1e-4), "nominal": (0, 1.0), "high": (1, 1.0)}
+RMODEL = {"zero": (0, 1e-4), "nominal": (0, 1.0), "high": (1, 1.0),
+          # hot (12/12, round 9): the high values x 1.2, for 85 C. The PDK's metal resistor models (rm1-rm4 in sm141064.spice) have
+          # tc1 = 3.33e-3 / K from 25 C (x 1.20 at 85 C) and 0.090 +- 0.012 ohm/sq over the corners, so the slow corner at 85 C is
+          # 0.122 ohm/sq; high x 1.2 is 0.125 ohm/sq and 18 ohm per via (the PDK gives no temperature model for vias: taken as the metal's)
+          "hot": (1, 1.2)}
 FETS = {"nfet_03v3", "pfet_03v3", "nfet_06v0", "pfet_06v0"}
 # device of the OTA: (place, fingers, rank among the layout's drains with that many fingers)
 OTA1_DEV = {"X10": ("AVSS via", 128, 0), "X31": ("AVSS via", 1, 0), "X34": ("AVSS via", 1, 1),

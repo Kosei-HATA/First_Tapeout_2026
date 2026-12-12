@@ -14,7 +14,7 @@ no simulation had this. supply_ladder_bias.py writes the network and the fingers
   - the two W1 / L6.2 devices of the DAC2 references and the W1 / L50 start-up device go on their nodes behind the
     second via (with the last strip: IQ, ITST);
   - a 0 V source in every output's drain (VIB_<net>) reads its current; with --bias-r none only these are added.
-R models as supply_r.py: none, zero (x 1e-4: must reproduce none), nominal, high.
+R models as supply_r.py: none, zero (x 1e-4: must reproduce none), nominal, high, hot (high x 1.2: the slow metal at 85 C).
 
 The AVSS side (12/12, second pass; --sides ds, the default, puts both sides in, dd the AVDD side alone as the first
 pass did, ss the AVSS side alone): every NMOS with one channel end on VSS whose drain is one of the block's outputs
@@ -47,8 +47,13 @@ of the AFE's boosters are chosen with --r as there, so "--bias-r nominal --r non
   report  collects runs/supply_r_bias/*/*/res.json into runs/supply_r_bias/supply_r_bias.json
   summary the report's numbers from that file (runs/supply_r_bias/supply_r_bias_summary.json)
   padcases  the blocks' current changes for chip/audit_fgs/supply_share.py (runs/supply_r_bias/pad_cases.json)
+  padcases85  the same for ff / 85 C with the AFE's and the bias block's ratios taken at 85 C (--out's folder,
+            pad_cases_85.json)
   selftest  the rewriting on a small netlist: the pieces, their nodes and multipliers, the probes; a netlist whose
           finger count differs from the layout's must be refused; the solved network (numpy) against a hand value.
+
+--out NAME writes under runs/NAME instead of runs/supply_r_bias (the folder of rounds 7-8, archived on 12/12); --afe-temp T
+runs the AFE chip bench at T (corner cases; one temperature per --out folder; the results get afe_temp).
 
 Usage: gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_bias.py ota1 [--bias-r none zero nominal high] [--r none nominal high]
            [--sides ds] [--state chip] [--cases ...] [--phase A B] [--temp 27 85] [--avdd 3.3] [--bulk local global] [--jobs 4] [--force]
@@ -85,6 +90,7 @@ SMALL = {("1u", "6.2u"): "W1/L6.2", ("1u", "50u"): "W1/L50"}
 
 
 STATE = "chip"
+AFE_TEMP = 27.0                                  # --afe-temp: the AFE chip bench's temperature (its folders do not carry it: use --out)
 CODES = "VCIB1 IB1 0 3.3\nVCIB0 IB0 0 0\nVCBP1 BP1 0 0\nVCBP0 BP0 0 3.3\nVCBN1 BN1 0 0\nVCBN0 BN0 0 3.3\n"      # viz_data.BIAS_ADC
 BLN_V = 1.17                                     # V(BLN) in the AFE chip bench (typical, 4 units: 1.173 V)
 IQ_LOAD = "XDQ IQ IQ 0 0 nfet_03v3 W=4u L=2u nf=1 m=8\n"   # afe_chip_noise.deck's stand-in for the quantizer's diode
@@ -313,6 +319,9 @@ def patch_afe(brm, bulk):
         i0, i1 = deck.index(".subckt eeg_bias "), deck.index(".ends eeg_bias") + len(".ends eeg_bias\n")
         new, _ = rewrite_bias(deck[i0:i1], ladb, brm, bulk)
         deck = deck[:i0] + new + deck[i1:]
+        if AFE_TEMP != 27.0:                          # corner runs only: a Monte Carlo deck's resistors take res_mm_temp, not .temp (afe_startup.head)
+            assert deck.count(".temp 27\n") == 1 and "res_mm_temp" not in deck
+            deck = deck.replace(".temp 27\n", f".temp {AFE_TEMP:g}\n")
         anchor = "ac dec 20 0.1 1e7\n"
         assert deck.count(anchor) == 1
         deck = deck.replace(anchor, bias_prints(ladb, brm, "xb", "avdd_bias", "avss_bias") + "let s_vbn = v(vbn_bias)\nlet s_vbcm = v(vbcm_bias)\nprint s_vbn s_vbcm\n" + anchor)
@@ -372,11 +381,15 @@ def tag_results(brm, bulk):
             if r.get("bias_r") != brm or "bias_state" not in r:
                 r |= dict(bias_r=brm, bias_bulk=bulk if brm != "none" else "local", variant=variant(brm, bulk), bias_state=STATE, bias_sides=SIDES if brm != "none" else "none")
                 json.dump(r, open(rj, "w"), indent=1)
+            if n.startswith("afe_") and AFE_TEMP != 27.0 and r.get("afe_temp") != AFE_TEMP:
+                assert "afe_temp" not in r, (rj, r["afe_temp"], AFE_TEMP)      # one temperature per --out folder
+                r["afe_temp"] = AFE_TEMP
+                json.dump(r, open(rj, "w"), indent=1)
 
 
 def parse_variant(name):
     """the tags a variant folder's name stands for (variant()'s inverse); None for a name that is not a variant"""
-    m = re.fullmatch(r"([cbm])(ds_|s_|)(none|zero|nominal|high)(_gbulk)?", name)
+    m = re.fullmatch(r"([cbm])(ds_|s_|)(none|zero|nominal|high|hot)(_gbulk)?", name)
     if not m or (m.group(3) == "none" and (m.group(2) or m.group(4))):
         return None
     brm = m.group(3)
@@ -699,6 +712,46 @@ def pad_cases():
     return 0
 
 
+def pad_cases_85():
+    """pad_cases' ff / 85 C rows with every ratio taken at 85 C (12/12, round 9: pad_cases takes the AFE's and the bias
+    block's ratios at 27 C, the chip bench's only temperature then). Needs, in this --out folder, the AFE chip bench
+    at 85 C (afe --afe-temp 85) and OTA1's bench at 85 C for the same variants; writes pad_cases_85.json."""
+    res = [r for r in report() if r["ok"]]
+
+    def one(pred):
+        q = [r for r in res if pred(r)]
+        assert len(q) == 1, len(q)
+        return q[0]
+
+    def afe(v):
+        return one(lambda x: x["job"].startswith("afe_") and x["variant"] == v and x["case"] == "ff" and x["phase"] == "A" and x["trims"] == "map" and x.get("afe_temp") == 85.0
+                   and x["afe_ibias"] == 3 and abs(x["avdd_board"] - 3.4) < 1e-9 and not x.get("swap"))
+
+    def ota(v):
+        return one(lambda x: x["job"].startswith("ota1_") and x["variant"] == v and x["case"] == "ff" and x["phase"] == "A" and x["temp"] == 85.0 and abs(x["avdd"] - 3.3) < 1e-9
+                   and x["r"] == x["bias_r"])
+
+    mir = lambda x: sum(x["ib_" + n] for n in VIA_A) + x["ib_iq"] + x["ib_itst"]  # noqa: E731
+    sc = PAD_SCALE_FF85
+    cases = {"ff 85 C, record scaled": dict(note="the record's block currents scaled to the recorded ff / 85 C total", scale=sc, delta_ma={})}
+    a0, o0 = afe("cnone"), ota("cnone")
+    for v, name in (("cds_nominal", "nominal resistance, bulks on the local taps"), ("cds_high_gbulk", "high resistance, bulks at the pads' level"),
+                    ("cds_hot_gbulk", "hot resistance (high x 1.2), bulks at the pads' level")):
+        if not any(x["variant"] == v and x["job"].startswith("afe_") for x in res) or not any(x["variant"] == v and x["job"].startswith("ota1_") for x in res):
+            print("   no runs yet:", v)
+            continue
+        a1, o1 = afe(v), ota(v)
+        d = dict(AFE=PAD_LOADS_MA["AFE"] * sc * (a1["iafe"] / a0["iafe"] - 1), ADC=(o1["idd"] - o0["idd"]) * 1e3, BIAS=PAD_LOADS_MA["BIAS"] * sc * (mir(a1) / mir(a0) - 1))
+        cases[f"ff 85 C (ratios at 85 C), {name}"] = dict(note=f"AFE x {a1['iafe'] / a0['iafe']:.4f} (85 C), OTA1 {o0['idd'] * 1e3:.3f} -> {o1['idd'] * 1e3:.3f} mA, bias mirror x {mir(a1) / mir(a0):.4f} (85 C)",
+                                                          scale=sc, delta_ma={k: round(x, 5) for k, x in d.items()})
+    f = os.path.join(OUT, "pad_cases_85.json")
+    json.dump(cases, open(f, "w"), indent=1)
+    for k, v in cases.items():
+        print(f"{k}: scale {v['scale']:.4f}, changes (mA) {v['delta_ma']}  [{v['note']}]")
+    print("wrote", f)
+    return 0
+
+
 def selftest():
     lad = dict(rvia_ohm=[4.5, 15.0], rsq_ohm={"m3": [0.09, 0.104]}, places={
         "AVDD bias via A": dict(title="A", problems=[], nodes_without_resistor=[], tap_contacts={}, small_devices={},
@@ -837,12 +890,12 @@ X23 Y A VSS VSS nfet_03v3 w=1u l=0.28u
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["ota1", "afe", "static", "loop", "report", "summary", "padcases", "selftest"])
+    ap.add_argument("cmd", choices=["ota1", "afe", "static", "loop", "report", "summary", "padcases", "padcases85", "selftest"])
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--analyze", action="store_true")
-    ap.add_argument("--bias-r", nargs="+", default=["none", "zero", "nominal", "high"], choices=["none", "zero", "nominal", "high"])
+    ap.add_argument("--bias-r", nargs="+", default=["none", "zero", "nominal", "high"], choices=["none", "zero", "nominal", "high", "hot"])
     ap.add_argument("--cases", nargs="+", default=["typical"])
-    ap.add_argument("--r", nargs="+", default=["none"], choices=["none", "zero", "nominal", "high"])
+    ap.add_argument("--r", nargs="+", default=["none"], choices=["none", "zero", "nominal", "high", "hot"])
     ap.add_argument("--phase", nargs="+", default=["A", "B"])
     ap.add_argument("--temp", nargs="+", type=float, default=[27.0])
     ap.add_argument("--avdd", nargs="+", type=float, default=[3.3])
@@ -854,9 +907,16 @@ def main():
     ap.add_argument("--swap", action="store_true")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--out", help="folder under runs/ instead of supply_r_bias (12/12: that one is archived; later rounds write elsewhere)")
+    ap.add_argument("--afe-temp", type=float, default=27.0, help="afe: the bench's temperature (corner cases only; needs --out, one temperature per folder)")
     a = ap.parse_args()
-    global STATE, SIDES
+    global STATE, SIDES, OUT, AFE_TEMP
     STATE, SIDES = a.state, a.sides
+    if a.out:
+        assert re.fullmatch(r"[A-Za-z0-9_.-]+", a.out), a.out
+        OUT = os.path.join(HERE, "runs", a.out)
+    AFE_TEMP = a.afe_temp
+    assert AFE_TEMP == 27.0 or (a.out and a.cmd == "afe" and not any(c.startswith("mc") for c in a.cases)), "--afe-temp: afe with --out, corner cases"
     if a.cmd == "afe":
         assert STATE != "bench", "the AFE chip bench has the bias block in the chip's state"
         assert (a.trims == ["max"]) == (STATE == "chipmax"), "afe: --state chipmax goes with --trims max"
@@ -865,6 +925,8 @@ def main():
     if a.cmd == "report":
         report()
         return 0
+    if a.cmd == "padcases85":
+        return pad_cases_85()
     if a.cmd == "padcases":
         return pad_cases()
     if a.cmd == "summary":

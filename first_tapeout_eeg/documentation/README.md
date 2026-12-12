@@ -417,6 +417,9 @@
 | [`pex/ota1_bw.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/pex/ota1_bw.py) | OTA1 の帯域を入れた ADC のループの模型と、その模型でのサイン波の試験（FGS の監査、12/12） |
 | [`pex/supply_r_chop.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/pex/supply_r_chop.py) | ブースターの幹の抵抗を入れた、チョッパを動かした AFE の過渡（リップル。FGS の監査、12/12） |
 | [`pex/supply_r_quant.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/pex/supply_r_quant.py) | 量子化器の DVDD に抵抗を入れた静的なしきい値と、バイアスのブロックが出す DAC2 の基準と量子化器のバイアスの電流の DC の実行（FGS の監査、12/12） |
+| [`pex/supply_r_start.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/pex/supply_r_start.py) | 電源の網（B6）を入れた、電源の立ち上がりからの起動の過渡と、バイアスのブロックの DC の掃引（FGS の監査、12/12） |
+| [`pex/supply_r_qtree.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/pex/supply_r_qtree.py) | 量子化器の DVDD の網（B6）を入れた静的なしきい値の台（しきい値、泡、比較器ごとの DVDD、判定の遅れ。FGS の監査、12/12） |
+| [`pex/supply_r_round9_tables.py`](https://github.com/Kosei-HATA/First_Tapeout_2026/blob/eeg/dev/first_tapeout_eeg/gf180/tapeout/pex/supply_r_round9_tables.py) | FGS の監査の報告書の 4.10 節の表を、結果のファイルから書き出す（12/12） |
 | [`pex/adc_spike/`](https://github.com/Kosei-HATA/First_Tapeout_2026/tree/eeg/dev/first_tapeout_eeg/gf180/tapeout/pex/adc_spike) | VER-07 の診断（ss のブランキング明けのスパイクと ADC） |
 <!-- END GENERATED pex -->
 

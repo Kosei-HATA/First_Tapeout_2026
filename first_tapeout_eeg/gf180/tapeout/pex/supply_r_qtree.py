@@ -29,7 +29,7 @@ Metal4, 0.305 mA, 2.6 mV at the contacts by the nominal values and 7.8 mV by the
 --ramp V0 V1 runs part of the ramp (a quick check: the zero network against none).
 
 Usage: gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_qtree.py run [--cases typical] [--tree none nominal high]
-           [--bias bench] [--cap local] [--temp 27] [--ramp V0 V1] [--tmax 1.9n] [--jobs 2]
+           [--bias bench] [--cap local] [--temp 27] [--ramp V0 V1] [--tmax 1.9n] [--sparse] [--jobs 2]
        gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_qtree.py report   (runs/supply_r_qtree/supply_r_qtree.json)
        gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_qtree.py selftest
 """
@@ -59,6 +59,7 @@ STROBE_NETS = {"CLKB", "CLKQ", "CMP_STROBE"}
 PROBE_UNITS = (0, 15, 16, 30)                       # the farthest and the nearest comparator of each row
 T_CAPTURE = 2                                       # MCLK periods from the strobe to the digital side's capture of TH (e2)
 TMAX = None
+SPARSE = False                  # --sparse: ngspice's own sparse solver instead of KLU (the bench's decks ask for KLU)
 
 
 def ladder():
@@ -236,7 +237,7 @@ def probes(lad):
 
 def folder(corner, bias, tree, cap, temp, ramp, avss_r=0.0):
     return os.path.join(OUT, f"q_{corner}_{bias}_{tree}" + ("" if cap == "local" else f"_cap{cap}") + (f"_g{avss_r:g}" if avss_r else "") + ("" if temp == 27 else f"_t{temp:g}")
-                        + (f"_ramp{ramp[0] * 1e3:g}_{ramp[1] * 1e3:g}" if ramp else "") + (f"_tmax{TMAX}" if TMAX else ""))
+                        + (f"_ramp{ramp[0] * 1e3:g}_{ramp[1] * 1e3:g}" if ramp else "") + (f"_tmax{TMAX}" if TMAX else "") + ("_sparse" if SPARSE else ""))
 
 
 def delays(tc, t0, tf):
@@ -301,6 +302,11 @@ def _job(corner, bias, tree, cap, temp, ramp, avss_r=0.0):
     gnd = {"gnd": "xq.qs_g"} if avss_r else {}
     assert deck.count(" i(vdvdd) i(vmiq)") == 1
     deck = deck.replace(" i(vdvdd) i(vmiq)", " i(vdvdd) " + "".join(f"v({n}) " for n in (pr | gnd).values()) + "i(vmiq)")
+    if SPARSE:
+        # bias high + tree high stops at the transient's first point with KLU ("Timestep too small; initial timepoint",
+        # typical and ff, also with --tmax 1.9n, 1.7n and with gear); the same deck without "klu" goes on (12/12)
+        assert deck.count(".options klu ") == 1
+        deck = deck.replace(".options klu ", ".options ")
     if TMAX:
         assert len(re.findall(r"^tran \S+ \S+ 0 2n$", deck, re.M)) == 1
         deck = re.sub(r"^(tran \S+ \S+ 0) 2n$", rf"\g<1> {TMAX}", deck, flags=re.M)
@@ -321,6 +327,8 @@ def _job(corner, bias, tree, cap, temp, ramp, avss_r=0.0):
     res = dict(job=os.path.basename(d), case=corner, bias=bias, tree=tree, cap=cap, temp=temp, ramp=list(ramp) if ramp else None, avss_r=avss_r, ok=err is None, error=err, seconds=round(dt))
     if TMAX:
         res["tmax"] = TMAX
+    if SPARSE:
+        res["solver"] = "sparse"
     if info:
         res["network"] = {k: info[k] for k in ("devices", "capacitors", "resistors", "rvia_ohm", "rsq_ohm")}
     if err is None:
@@ -396,6 +404,19 @@ def show(r):
     return s
 
 
+def baseline_of(r, res):
+    """The run a result is compared with: the same corner, temperature and ramp with the bench's bias, no tree, no
+    resistance in the ground and the capacitance at the groups; of those the one with the same largest time step
+    (--tmax) and solver (--sparse), else the one with the defaults. A baseline run with its own --tmax or --sparse is
+    compared with the default baseline (what the step or the solver alone changes); the default baseline has none."""
+    num = lambda x: (x.get("tmax"), x.get("solver"))  # noqa: E731
+    cands = [x for x in res if x["ok"] and x["case"] == r["case"] and x["bias"] == "bench" and x["tree"] == "none" and x["temp"] == r["temp"] and x["ramp"] == r["ramp"]
+             and not x.get("avss_r") and x.get("cap", "local") == "local"]
+    if any(x is r for x in cands):
+        return next((x for x in cands if x is not r and num(x) == (None, None)), None) if num(r) != (None, None) else None
+    return next((x for x in cands if num(x) == num(r)), next((x for x in cands if num(x) == (None, None)), cands[0] if cands else None))
+
+
 def report():
     res = []
     for n in sorted(os.listdir(OUT)):
@@ -404,7 +425,7 @@ def report():
             res.append(json.load(open(f)))
     out = []
     for r in res:
-        base = next((x for x in res if x["ok"] and x["case"] == r["case"] and x["bias"] == "bench" and x["tree"] == "none" and x["temp"] == r["temp"] and x["ramp"] == r["ramp"]), None)
+        base = baseline_of(r, res)
         print(show(r))
         if r["ok"] and base is not None and base is not r:
             d = np.array(r["thr_v"]) - np.array(base["thr_v"])
@@ -471,6 +492,20 @@ def selftest():
     ok &= sum(1 for a, b in zip(src.splitlines(), g.splitlines()) if a.split() != b.split()) == 64 + 1      # 64 devices, then .ends moved down by the resistor
     pr = probes(lad)
     ok &= len(pr) == 9 and all(n.startswith("xq.qd_") and n == n.lower() for n in pr.values())
+    # the baseline a result is compared with
+    mk = lambda case="typical", bias="bench", tree="none", tmax=None, **kw: dict(dict(ok=True, case=case, bias=bias, tree=tree, temp=27.0, ramp=None, tmax=tmax, cap="local", avss_r=0.0), **kw)  # noqa: E731
+    b0, b1, g, h, n, pin = mk(), mk(tmax="1.9n"), mk(avss_r=31.0), mk(bias="high", tree="high", tmax="1.9n"), mk(tree="nominal"), mk(tree="high", cap="pin")
+    sb, sh, sn = mk("ss", tmax="1.9n"), mk("ss", "high", "high", "1.9n"), mk("ss", tree="nominal")
+    hot0, hot1, bad = mk(temp=85.0), mk(tree="hot", temp=85.0), mk("ff", ok=False)
+    allr = [g, b1, b0, h, n, pin, sb, sh, sn, hot0, hot1, bad]
+    okb = baseline_of(h, allr) is b1 and baseline_of(n, allr) is b0 and baseline_of(g, allr) is b0 and baseline_of(pin, allr) is b0
+    okb &= baseline_of(b0, allr) is None and baseline_of(b1, allr) is b0 and baseline_of(sb, allr) is None
+    okb &= baseline_of(sh, allr) is sb and baseline_of(sn, allr) is sb and baseline_of(hot1, allr) is hot0 and baseline_of(mk("ff", tree="high"), allr) is None
+    sp0, sp1 = mk("ff", solver="sparse"), mk("ff", "high", "high", solver="sparse")
+    f0 = mk("ff")
+    okb &= baseline_of(sp1, allr + [f0, sp0]) is sp0 and baseline_of(sp1, allr + [f0]) is f0 and baseline_of(sp0, allr + [f0, sp0]) is f0 and baseline_of(f0, allr + [f0, sp0]) is None
+    print("   baselines:", "ok" if okb else "FAILED")
+    ok &= okb
     print("SELFTEST", "ok" if ok else "FAILED")
     return 0 if ok else 1
 
@@ -486,11 +521,12 @@ def main():
     ap.add_argument("--avss-r", type=float, default=0.0, help="ohm between AVSS and the ground of the preamp loads and the bias NMOS pair")
     ap.add_argument("--ramp", nargs=2, type=float)
     ap.add_argument("--tmax")
+    ap.add_argument("--sparse", action="store_true", help="ngspice's sparse solver instead of KLU")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
-    global TMAX
-    TMAX = a.tmax
+    global TMAX, SPARSE
+    TMAX, SPARSE = a.tmax, a.sparse
     if a.cmd == "selftest":
         return selftest()
     if a.cmd == "reparse":

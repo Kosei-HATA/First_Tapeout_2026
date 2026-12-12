@@ -1,0 +1,7 @@
+# 12/12: finished output of the ninth round of the FGS audit, first part (item B6: the power-on runs with the bias
+# block's networks and the booster trunks, 147 transients and 60 DC sweeps; OTA1 and the AFE at -40, 0 and 85 C).
+# Internal disk at 29 GiB free before the move.
+gf180/tapeout/pex/runs/supply_r_start
+gf180/tapeout/pex/runs/supply_r_cold_m40
+gf180/tapeout/pex/runs/supply_r_cold_0
+gf180/tapeout/pex/runs/supply_r_hot_85

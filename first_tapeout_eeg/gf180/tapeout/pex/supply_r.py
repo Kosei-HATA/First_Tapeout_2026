@@ -98,7 +98,9 @@ RMODEL = {"zero": (0, 1e-4), "nominal": (0, 1.0), "high": (1, 1.0),
           # hot (12/12, round 9): the high values x 1.2, for 85 C. The PDK's metal resistor models (rm1-rm4 in sm141064.spice) have
           # tc1 = 3.33e-3 / K from 25 C (x 1.20 at 85 C) and 0.090 +- 0.012 ohm/sq over the corners, so the slow corner at 85 C is
           # 0.122 ohm/sq; high x 1.2 is 0.125 ohm/sq and 18 ohm per via (the PDK gives no temperature model for vias: taken as the metal's)
-          "hot": (1, 1.2)}
+          "hot": (1, 1.2),
+          # cold (12/12, round 9): the high values x 0.78, for -40 C (the same tc1: 1 + 3.33e-3 x (-65 K); vias taken as the metal's)
+          "cold": (1, 0.78)}
 FETS = {"nfet_03v3", "pfet_03v3", "nfet_06v0", "pfet_06v0"}
 # device of the OTA: (place, fingers, rank among the layout's drains with that many fingers)
 OTA1_DEV = {"X10": ("AVSS via", 128, 0), "X31": ("AVSS via", 1, 0), "X34": ("AVSS via", 1, 1),

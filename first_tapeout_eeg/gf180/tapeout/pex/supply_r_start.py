@@ -45,9 +45,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "runs", "supply_r_start")
+# runs/supply_r_start was moved to the external drive with a hash manifest on 12/12: later sets go to their own folder
+# (SUPPLY_R_START_OUT=supply_r_start_sb for the sets coldtop / overtop and the sweeps with --variants ... cold)
+OUT = os.path.join(HERE, "runs", os.environ.get("SUPPLY_R_START_OUT", "supply_r_start"))
 VARIANTS = {"none": ("none", "local", "none"), "zero": ("zero", "local", "zero"), "nominal": ("nominal", "local", "nominal"),
-            "high": ("high", "global", "high"), "hot": ("hot", "global", "hot")}          # bias R, bias bulk, AFE trunk R
+            "high": ("high", "global", "high"), "hot": ("hot", "global", "hot"),         # bias R, bias bulk, AFE trunk R
+            "cold": ("cold", "global", "cold")}                                          # the high values at -40 C (x 0.78)
 PROBES = ("gp", "nt", "na1", "na2", "iq", "bln", "nd")   # bias outputs whose currents are saved (the 0 V sources VIB_<net>)
 EXTRA = "v(xb.sb) v(xb.g1) v(xb.s2) " + " ".join(f"i(v.xb.vib_{n})" for n in PROBES)
 STATE = ["--ibias-reset", "3", "--ibias", "3", "--btrim-p", "1", "--btrim-n", "0"]      # r15's register reset values
@@ -55,8 +58,8 @@ CORNERS = ("typical", "ss", "ff", "fs", "sf")
 ALL3 = ("none", "nominal", "high")
 
 
-def cond(corner="typical", vdd="3.3", temp="27", tramp="1e-3", tstop="0.01"):
-    return dict(corner=corner, vdd=vdd, temp=temp, tramp=tramp, tstop=tstop)
+def cond(corner="typical", vdd="3.3", temp="27", tramp="1e-3", tstop="0.01", mc=None):
+    return dict(corner=corner, vdd=vdd, temp=temp, tramp=tramp, tstop=tstop, mc=mc)
 
 
 SETS = {
@@ -72,6 +75,16 @@ SETS = {
     "hot": [(cond(c, v, "85"), ("hot",)) for c, v in (("typical", "3.3"), ("ss", "3.135"), ("ff", "3.465"), ("fs", "3.135"), ("sf", "3.135"))],
     # slow ramp in the cold at the slow corner and the low supply: the weakest start-up branch
     "coldramp": [(cond("ss", "3.135", "-40", "0.1", "0.12"), ALL3), (cond("fs", "3.135", "-40", "0.1", "0.12"), ALL3)],
+    # Monte Carlo (afe_startup's --mc: the PDK's statistical section, process + mismatch). The rewrite splits devices, so
+    # one seed is not one die across the variants: the three variants are compared as distributions
+    "mc": [(cond(mc=s), ALL3) for s in range(1, 11)],
+    # the start-up node SB at the top of the supply range in the cold (the DC sweeps: with the high networks the pull-down
+    # XSU2, gate on G1, runs out of current against the pull-up, which grows with AVDD; sf, -40 C is the worst)
+    "coldtop": [(cond(c, "3.465", "-40"), ALL3 + ("cold",)) for c in CORNERS],
+    # the same beyond the supply range (3.6 V = +9 %): a sensitivity point
+    "overtop": [(cond(c, "3.6", "-40"), ALL3 + ("cold",)) for c in ("typical", "sf")],
+    # Monte Carlo at the top of the range in the cold (process + mismatch around typical; XSU2 is one W10/L1 device)
+    "coldtopmc": [(cond(vdd="3.465", temp="-40", mc=s), ("none", "nominal", "high")) for s in range(1, 11)],
 }
 
 
@@ -81,7 +94,7 @@ def tag(variant):
 
 def args_of(c, variant):
     a = ["power", "--cvcm", "10n", "--jobs", "1", "--corner", c["corner"], "--vdd", c["vdd"], "--temp", c["temp"], "--tramp", c["tramp"],
-         "--tstop", c["tstop"]] + STATE + ["--tag", ("" if float(c["temp"]) == 27 else f"_t{float(c['temp']):g}")
+         "--tstop", c["tstop"]] + (["--mc", str(c["mc"])] if c.get("mc") is not None else []) + STATE + ["--tag", ("" if float(c["temp"]) == 27 else f"_t{float(c['temp']):g}")
                                            + ("" if float(c["tramp"]) == 1e-3 else f"_ramp{float(c['tramp']):g}") + tag(variant)]
     return a
 
@@ -89,7 +102,7 @@ def args_of(c, variant):
 def folder(c, variant):
     """afe_startup.run's folder name for these arguments"""
     t = args_of(c, variant)[-1]
-    return f"power_c1e-08_v{float(c['vdd']):g}_{c['corner']}_+0mV_ib3_ibr3_bt10{t}"
+    return f"power_c1e-08_v{float(c['vdd']):g}_{c['corner'] if c.get('mc') is None else 'mc' + str(c['mc'])}_+0mV_ib3_ibr3_bt10{t}"
 
 
 def patched(variant):
@@ -225,16 +238,16 @@ def report():
                 m, t, v, np = load(d)
                 log = open(os.path.join(d, "run.log"), encoding="utf-8", errors="replace").read()
                 r = dict(set=name, run=folder(c, var), variant=var, corner=c["corner"], vdd=float(c["vdd"]), temp=float(c["temp"]), tramp=float(c["tramp"]),
-                         tstop=float(c["tstop"]), done=bool(t[-1] >= m["tstop"] * (1 - 1e-6) and "timestep too small" not in log.lower()))
+                         tstop=float(c["tstop"]), mc=c.get("mc"), done=bool(t[-1] >= m["tstop"] * (1 - 1e-6) and "timestep too small" not in log.lower()))
                 assert m["temp"] == r["temp"] and m["vdd"] == r["vdd"] and m["corner"] == r["corner"] and m["ibias_reset"] == 3 and (m["btrim_p"], m["btrim_n"]) == (1, 0)
                 r.update(measures(t, v, m["tstop"], m["tramp"]))
                 rows.append(r)
     key = lambda r: (r["set"], r["corner"], r["vdd"], r["temp"], r["tramp"])
-    base = {key(r): r for r in rows if r["variant"] == "none"}
-    anyset = {key(r)[1:]: r for r in rows if r["variant"] == "none"}        # the hot set has its runs without networks in the temp set
+    base = {key(r): r for r in rows if r["variant"] == "none" and r["mc"] is None}
+    anyset = {key(r)[1:]: r for r in rows if r["variant"] == "none" and r["mc"] is None}        # the hot set has its runs without networks in the temp set
     for r in rows:
         b = base.get(key(r)) or anyset.get(key(r)[1:])
-        if b is None or r["variant"] == "none":
+        if b is None or r["variant"] == "none" or r["mc"] is not None:       # one seed is not one die across the variants
             continue
         r["vs_none"] = {k: r[k] / b[k] for k in ("vbn_afe_mv", "iavdd_ma", "i_gp_ua", "i_nt_ua", "i_na1_ua", "i_na2_ua", "i_iq_ua", "i_bln_ua", "i_nd_ua") if b[k]}
         r["vs_none"].update(d_t_sb_off_ms=r["t_sb_off_ms"] - b["t_sb_off_ms"], d_t_igp_1pct_ms=r["t_igp_1pct_ms"] - b["t_igp_1pct_ms"],
@@ -242,7 +255,7 @@ def report():
     json.dump(rows, open(os.path.join(OUT, "supply_r_start.json"), "w"), indent=1)
     for r in rows:
         vs = r.get("vs_none", {})
-        print(f"{r['set']:8s} {r['corner']:7s} {r['vdd']:5.3f} V {r['temp']:+4.0f} C ramp {r['tramp'] * 1e3:7.3f} ms {r['variant']:7s} done {r['done']!s:5s} | SB off "
+        print(f"{r['set']:8s} {r['corner'] if r['mc'] is None else 'mc' + str(r['mc']):7s} {r['vdd']:5.3f} V {r['temp']:+4.0f} C ramp {r['tramp'] * 1e3:7.3f} ms {r['variant']:7s} done {r['done']!s:5s} | SB off "
               f"{r['t_sb_off_ms']:7.3f} ms (AVDD {r['avdd_at_sb_off']:.2f} V), end {r['sb_end_mv']:6.2f} mV | I(GP) {r['i_gp_ua']:6.2f} uA (max x{r['i_gp_overshoot']:.3f}), 1 % at "
               f"{r['t_igp_1pct_ms']:7.3f} ms | VBN {r['vbn_afe_mv']:7.2f} mV, 1 % at {r['t_vbn_1pct_ms']:7.3f} ms | I(AVDD) {r['iavdd_ma']:6.3f} mA | NT {r['i_nt_ua']:6.2f} NA1 {r['i_na1_ua']:6.2f} "
               f"IQ {r['i_iq_ua']:5.2f} uA" + (f" | x none: GP {vs['i_gp_ua']:.3f} NT {vs['i_nt_ua']:.3f} NA1 {vs['i_na1_ua']:.3f} IQ {vs['i_iq_ua']:.3f} I(AVDD) {vs['iavdd_ma']:.3f}" if vs else ""),
@@ -255,6 +268,7 @@ def report():
 # the bias block alone: AVDD swept down and up
 # ----------------------------------------------------------------------------------
 DC_VEC = ("i(v.xb.vib_gp)", "i(v.xb.vib_nt)", "i(v.xb.vib_na1)", "i(vmiq)", "i(vavdd)", "v(xb.gp)", "v(xb.g1)", "v(xb.sb)")
+SB_KNEE = 0.3           # V: the start-up node counted as leaving its low level (XSU3, gate on SB, conducts from about 0.7 V)
 
 
 def dc_deck(corner, temp, bias):
@@ -293,21 +307,30 @@ def dc_row(dn, up):
     i33 = at(igp, 3.3)
     alive = va[igp >= 0.5 * i33] if i33 > 0 else va[:0]
     dead_below = va[igp < 0.5 * i33]                          # the block is taken as on above the highest AVDD at which it carries less than half
+    sb = col(dn, "v(xb.sb)")[::-1]
+    on = va >= 2.0                                             # the start-up node while the block runs: low, held by XSU2
+    knee = va[on & (sb > SB_KNEE)]
+    fit = (va >= 2.0) & (va <= 3.3 + 1e-9)
+    line = np.polyfit(va[fit], igp[fit], 1)
+    dev = lambda v: at(igp, v) / float(np.polyval(line, v)) - 1
     return dict(igp_3v3_ua=i33 * 1e6, int_3v3_ua=at(col(dn, "i(v.xb.vib_nt)")[::-1], 3.3) * 1e6, ina1_3v3_ua=at(col(dn, "i(v.xb.vib_na1)")[::-1], 3.3) * 1e6,
                 iq_3v3_ua=at(col(dn, "i(vmiq)")[::-1], 3.3) * 1e6, iavdd_3v3_ma=-at(col(dn, "i(vavdd)")[::-1], 3.3) * 1e3,
                 avdd_half_v=float(dead_below.max()) + 0.025 if len(dead_below) else float(va.min()), alive_points=int(len(alive)),
                 igp_3v0_ratio=at(igp, 3.0) / i33, igp_2v7_ratio=at(igp, 2.7) / i33, igp_3v6_ratio=at(igp, 3.6) / i33,
-                updown_max_rel=float(np.max(np.abs(igp_up - igp)) / i33), updown_at_v=float(va[np.argmax(np.abs(igp_up - igp))]))
+                updown_max_rel=float(np.max(np.abs(igp_up - igp)) / i33), updown_at_v=float(va[np.argmax(np.abs(igp_up - igp))]),
+                sb_3v135_mv=at(sb, 3.135) * 1e3, sb_3v3_mv=at(sb, 3.3) * 1e3, sb_3v465_mv=at(sb, 3.465) * 1e3, sb_3v6_mv=at(sb, 3.6) * 1e3,
+                sb_knee_v=float(knee.min()) if len(knee) else None,          # the lowest AVDD (2 V and up) at which SB is above SB_KNEE
+                igp_dev_3v465=dev(3.465), igp_dev_3v6=dev(3.6))                # against the straight line through 2.0 to 3.3 V
 
 
-def run_dc(corners, temps, force):
+def run_dc(corners, temps, force, variants=ALL3):
     sys.path.insert(0, HERE)
     import numpy as np
     out = []
     os.makedirs(os.path.join(OUT, "dc"), exist_ok=True)
     for corner in corners:
         for temp in temps:
-            for bias in ALL3:
+            for bias in variants:
                 d = os.path.join(OUT, "dc", f"{corner}_{temp:g}_{bias}")
                 if force or not (os.path.exists(os.path.join(d, "down.csv")) and os.path.exists(os.path.join(d, "up.csv"))):
                     os.makedirs(d, exist_ok=True)
@@ -384,8 +407,16 @@ def selftest():
     stuck = np.where(va[::-1] < 2.0, 0.0, cur(va[::-1]))
     r4 = dc_row(tab(va, cur(va)), tab(va[::-1], stuck))
     assert abs(r4["updown_max_rel"] - cur(1.975) / 10e-6) < 1e-9 and abs(r4["updown_at_v"] - 1.975) < 1e-9, r4
+    assert r3["sb_knee_v"] is None and abs(r3["igp_dev_3v6"]) < 1e-9, r3
+    # the start-up node: low up to 3.5 V, then rising 4 mV per mV, with the current 2 % up at 3.6 V
+    sbv = lambda x: 0.02 + 4.0 * np.clip(x - 3.5, 0, None)
+    t5 = tab(va, cur(va) * (1 + 0.2 * np.clip(va - 3.5, 0, None)))
+    t5[:, 2 * DC_VEC.index("v(xb.sb)") + 1] = sbv(va)
+    r5 = dc_row(t5, t5[::-1])
+    assert abs(r5["sb_knee_v"] - 3.575) < 1e-9 and abs(r5["sb_3v6_mv"] - 420) < 1e-6 and abs(r5["sb_3v465_mv"] - 20) < 1e-6, r5
+    assert abs(r5["igp_dev_3v6"] - 0.02) < 1e-9 and abs(r5["igp_dev_3v465"]) < 1e-9, r5
     print("selftest passed: the high deck has the networks, the probes and the reset codes; the report reads a start at 0.6 ms with its overshoot and flags a block that stays off; "
-          "the sweep's numbers match hand values and a second state on the way up shows as a difference")
+          "the sweep's numbers match hand values, a second state on the way up shows as a difference, and a start-up node that leaves its low level is read with its AVDD")
 
 
 def main():
@@ -396,6 +427,7 @@ def main():
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--temps", type=float, nargs="+", default=[-40.0, 27.0, 85.0, 125.0])
     ap.add_argument("--corners", nargs="+", default=list(CORNERS))
+    ap.add_argument("--variants", nargs="+", default=list(ALL3), choices=["none", "nominal", "high", "hot", "cold"])
     a = ap.parse_args()
     if a.cmd == "run":
         assert a.set, "run needs a set"
@@ -403,7 +435,7 @@ def main():
     elif a.cmd == "report":
         report()
     elif a.cmd == "dc":
-        run_dc(a.corners, a.temps, a.force)
+        run_dc(a.corners, a.temps, a.force, tuple(a.variants))
     else:
         selftest()
 

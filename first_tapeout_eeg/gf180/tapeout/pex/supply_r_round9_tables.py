@@ -12,7 +12,7 @@ import sys
 import numpy as np
 
 PEX = sys.argv[1]
-WANT = sys.argv[2:] or ["start", "startdc", "temp", "chop", "qtree", "pads"]
+WANT = sys.argv[2:] or ["start", "startdc", "sb", "temp", "chop", "qtree", "pads", "em"]
 RUNS = os.path.join(PEX, "runs")
 CORNERS = ("typical", "ss", "ff", "fs", "sf")
 V3 = (("none", "none", "local"), ("nominal", "nominal", "local"), ("high", "high", "global"))      # bias networks, OTA1 / trunk networks, bulks
@@ -37,7 +37,7 @@ def start():
     print(f"\n起動の過渡：{len(rows)} 本、全て最後まで進んだ。起動の枝（SB）が残った本数 {sum(1 for r in rows if r['sb_end_mv'] > 100)}、基準の電流が流れなかった本数 {sum(1 for r in rows if r['i_gp_ua'] < 5)}\n")
     print("| 組 | 条件 | 網 | 起動の枝が離れる時刻（ms）と電源（V） | 基準の電流（µA）、行き過ぎ | VBN が 1 % 以内になる時刻（ms） | 網なしとの差（ms） | チップの AVDD の電流（mA） |")
     print("|---|---|---|---|---|---|---|---|")
-    sets = (("base", "コーナー × 電源（1 ms、27 °C）"), ("ramp", "立ち上げの長さ"), ("temp", "温度"), ("hot", "85 °C、高い側 × 1.2"), ("coldramp", "−40 °C、100 ms"))
+    sets = (("base", "コーナー × 電源（1 ms、27 °C）"), ("ramp", "立ち上げの長さ"), ("temp", "温度"), ("hot", "85 °C、高い側 × 1.2"), ("coldramp", "−40 °C、100 ms"), ("mc", "Monte Carlo"))
     for s, label in sets:
         rs = [r for r in rows if r["set"] == s]
         if not rs:
@@ -48,6 +48,12 @@ def start():
                 d = [r["vs_none"]["d_t_vbn_1pct_ms"] for r in q if "vs_none" in r]
                 print(f"| {label} | 5 コーナー × 3.135／3.3／3.465 V（{len(q)} 本） | {NAME[var]} | {rng((r['t_sb_off_ms'] for r in q), '{:.3f}')}、{rng((r['avdd_at_sb_off'] for r in q))} | "
                       f"{rng((r['i_gp_ua'] for r in q))}、{rng((r['i_gp_overshoot'] for r in q), '{:.3f}')} 倍 | {rng((r['t_vbn_1pct_ms'] for r in q), '{:.3f}')} | {rng(d, '{:+.3f}') if d else '—'} | "
+                      f"{rng((r['iavdd_ma'] for r in q))} |")
+        elif s == "mc":
+            for var in ("none", "nominal", "high"):
+                q = [r for r in rs if r["variant"] == var]
+                print(f"| {label} | PDK の統計の模型（プロセスと素子ごとのばらつき）、3.3 V、27 °C、1 ms（{len(q)} 個） | {NAME[var]} | {rng((r['t_sb_off_ms'] for r in q), '{:.3f}')}、{rng((r['avdd_at_sb_off'] for r in q))} | "
+                      f"{rng((r['i_gp_ua'] for r in q))}、{rng((r['i_gp_overshoot'] for r in q), '{:.3f}')} 倍 | {rng((r['t_vbn_1pct_ms'] for r in q), '{:.3f}')} | —（同じ種でも同じ個体ではない） | "
                       f"{rng((r['iavdd_ma'] for r in q))} |")
         elif s in ("temp", "hot"):
             for temp in sorted({r["temp"] for r in rs}):
@@ -86,15 +92,95 @@ def startdc():
     if not rows:
         print("\n(dc_sweep.json がない)")
         return
-    print(f"\nバイアスのブロックだけの DC の掃引（AVDD 3.6 → 0.6 V と逆向き、25 mV 刻み）：{len(rows)} 本、失敗 {sum(1 for r in rows if not r['ok'])}\n")
-    print("| コーナー | 温度（°C） | 網 | 3.3 V での基準の電流（µA） | 電流が 3.3 V の値の半分に届く AVDD（V） | 3.0 V／2.7 V／3.6 V での比 | 下りと上りの差の最大（3.3 V の値に対する割合） |")
+    allr = json.load(open(os.path.join(RUNS, "supply_r_start", "dc_sweep.json")))
+    print(f"\nバイアスのブロックだけの DC の掃引（AVDD 3.6 → 0.6 V と逆向き、25 mV 刻み）：{len(allr)} 本、失敗 {sum(1 for r in allr if not r['ok'])}\n")
+    print("| コーナー | 温度（°C） | 3.3 V での基準の電流（µA）：網なし／標準／高い側 | 電流が 3.3 V の値の半分に届く AVDD（V）：同 | 3.0 V での比：同 | 2.7 V での比：同 | 下りと上りの差の最大（3.3 V の値に対する割合）：同 |")
     print("|---|---|---|---|---|---|---|")
-    for r in rows:
-        if r["ok"]:
-            print(f"| {r['corner']} | {r['temp']:g} | {NAME[r['bias']]} | {r['igp_3v3_ua']:.2f} | {r['avdd_half_v']:.3f} | {r['igp_3v0_ratio']:.4f}／{r['igp_2v7_ratio']:.4f}／{r['igp_3v6_ratio']:.4f} | "
-                  f"{r['updown_max_rel'] * 100:.4f} %（{r['updown_at_v']:.3f} V） |")
-    ok = [r for r in rows if r["ok"]]
-    print(f"\nまとめ：半分に届く AVDD {rng((r['avdd_half_v'] for r in ok))} V、下りと上りの差の最大 {max(r['updown_max_rel'] for r in ok) * 100:.4f} %")
+    by = {(r["corner"], r["temp"], r["bias"]): r for r in rows}
+    for c in CORNERS:
+        for t in sorted({r["temp"] for r in rows}):
+            g = [by.get((c, t, b)) for b in ("none", "nominal", "high")]
+            if not any(g):
+                continue
+            f = lambda k, fmt: "／".join("—" if r is None else format(r[k], fmt) for r in g)  # noqa: E731
+            print(f"| {c} | {t:g} | {f('igp_3v3_ua', '.2f')} | {f('avdd_half_v', '.3f')} | {f('igp_3v0_ratio', '.4f')} | {f('igp_2v7_ratio', '.4f')} | "
+                  + "／".join("—" if r is None else f"{r['updown_max_rel'] * 100:.4f} %" for r in g) + " |")
+    half = {b: rng((r["avdd_half_v"] for r in rows if r["bias"] == b), "{:.3f}") for b in ("none", "nominal", "high")}
+    rat = {k: rng((r[k] for r in rows), "{:.3f}") for k in ("igp_3v0_ratio", "igp_2v7_ratio", "igp_3v6_ratio")}
+    print(f"\nまとめ：電流が 3.3 V の値の半分に届く AVDD は、網なし {half['none']} V、標準 {half['nominal']} V、高い側 {half['high']} V。"
+          f"下りと上りの差の最大は {max(r['updown_max_rel'] for r in rows) * 100:.4f} %。"
+          f"3.0 V での比は {rat['igp_3v0_ratio']}、2.7 V での比は {rat['igp_2v7_ratio']}、3.6 V での比は {rat['igp_3v6_ratio']}")
+
+
+# ---------------------------------------------------------------------------------- the start-up node at high AVDD
+def sb_rows():
+    """every DC sweep's row with the start-up node's readings, read again from the csv tables (the archived folder's
+    sweeps were written before those readings existed; supply_r_start_sb holds the later sweeps)"""
+    sys.path.insert(0, PEX)
+    import supply_r_start as SS
+    rows = []
+    for name in ("supply_r_start", "supply_r_start_sb"):
+        d = os.path.join(RUNS, name, "dc")
+        for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+            if f.startswith("."):                 # the external drive (exFAT) keeps ._ files beside the folders
+                continue
+            c, t, b = f.split("_")
+            dn, up = (os.path.join(d, f, x) for x in ("down.csv", "up.csv"))
+            if os.path.exists(dn) and os.path.exists(up):
+                rows.append(dict(corner=c, temp=float(t), bias=b, **SS.dc_row(np.loadtxt(dn), np.loadtxt(up))))
+    return rows, SS.SB_KNEE
+
+
+def sb():
+    rows, knee = sb_rows()
+    by = {(r["corner"], r["temp"], r["bias"]): r for r in rows}
+    temps = sorted({r["temp"] for r in rows})
+    print(f"\n起動の節点（SB）の電位（バイアスのブロックだけの DC の掃引 {len(rows)} 本から。ブロックが動いている間、SB は低い）\n")
+    print("| コーナー | 温度（°C） | AVDD 3.135 V での SB（mV）：網なし／標準／高い側 | 3.3 V：同 | 3.465 V（電源の範囲の上の端）：同 | 3.6 V（範囲の外）：同 | "
+          f"SB が {knee:g} V を超える最も低い AVDD（高い側） | 基準の電流の、直線（2.0〜3.3 V）からのずれ：3.465 V／3.6 V（高い側） |")
+    print("|---|---|---|---|---|---|---|---|")
+    for c in CORNERS:
+        for t in temps:
+            g = [by.get((c, t, b)) for b in ("none", "nominal", "high")]
+            if not all(g):
+                continue
+            f = lambda k: "／".join(f"{r[k]:.0f}" for r in g)  # noqa: E731
+            h = g[2]
+            print(f"| {c} | {t:g} | {f('sb_3v135_mv')} | {f('sb_3v3_mv')} | {f('sb_3v465_mv')} | {f('sb_3v6_mv')} | "
+                  f"{'3.6 V までにない' if h['sb_knee_v'] is None else format(h['sb_knee_v'], '.3f') + ' V'} | {h['igp_dev_3v465'] * 100:+.2f} %／{h['igp_dev_3v6'] * 100:+.2f} % |")
+    cold = [r for r in rows if r["bias"] == "cold"]
+    if cold:
+        print("\n−40 °C の抵抗（高い側の 0.78 倍。金属の温度の係数による値）での同じ値\n")
+        print(f"| コーナー | 3.135 V での SB（mV） | 3.3 V | 3.465 V | 3.6 V | SB が {knee:g} V を超える最も低い AVDD | 基準の電流のずれ：3.465 V／3.6 V |")
+        print("|---|---:|---:|---:|---:|---|---|")
+        for c in CORNERS:
+            r = by.get((c, -40.0, "cold"))
+            if r:
+                print(f"| {c} | {r['sb_3v135_mv']:.0f} | {r['sb_3v3_mv']:.0f} | {r['sb_3v465_mv']:.0f} | {r['sb_3v6_mv']:.0f} | "
+                      f"{'3.6 V までにない' if r['sb_knee_v'] is None else format(r['sb_knee_v'], '.3f') + ' V'} | {r['igp_dev_3v465'] * 100:+.2f} %／{r['igp_dev_3v6'] * 100:+.2f} % |")
+    top = lambda b, t=None: max((r["sb_3v465_mv"], r["corner"], r["temp"]) for r in rows if r["bias"] == b and (t is None or r["temp"] == t))  # noqa: E731
+    print("\nまとめ：電源の範囲の上の端（3.465 V）での SB の最大は、" + "、".join(
+        f"{NAME.get(b, '−40 °C の抵抗')} {top(b)[0]:.0f} mV（{top(b)[1]}、{top(b)[2]:g} °C）" for b in ("none", "nominal", "high", "cold") if any(r["bias"] == b for r in rows))
+          + f"。27 °C 以上での最大は {max(r['sb_3v465_mv'] for r in rows if r['temp'] >= 27):.0f} mV。"
+          f"3.6 V までに SB が {knee:g} V を超える掃引：" + ("、".join(f"{r['corner']}・{r['temp']:g} °C・{NAME.get(r['bias'], '−40 °C の抵抗')}（{r['sb_knee_v']:.3f} V から）"
+                                                       for r in sorted(rows, key=lambda r: r["sb_knee_v"] or 9) if r["sb_knee_v"] is not None) or "なし")
+          + f"。基準の電流の直線からのずれは、3.465 V で {rng((r['igp_dev_3v465'] * 100 for r in rows), '{:+.2f}')} %、3.6 V で {rng((r['igp_dev_3v6'] * 100 for r in rows), '{:+.2f}')} %")
+    tr = load("supply_r_start_sb", "supply_r_start.json")
+    if tr:
+        assert all(r["done"] for r in tr), [r["run"] for r in tr if not r["done"]]
+        print(f"\nチップの段の起動の台（電源の立ち上がりからの過渡、−40 °C、立ち上げ 1 ms）：{len(tr)} 本、全て最後まで進んだ\n")
+        print("| コーナー | 電源（V） | 網 | 起動の枝が離れる時刻（ms） | 終わりの SB（mV） | 基準の電流（µA）と網なしに対する比 | VBN（mV）と比 | VBN が 1 % 以内になる時刻（ms） | チップの AVDD の電流（mA） |")
+        print("|---|---|---|---:|---:|---|---|---:|---:|")
+        order = {"none": 0, "nominal": 1, "cold": 2, "high": 3}
+        for r in sorted(tr, key=lambda r: (r["vdd"], CORNERS.index(r["corner"]), order[r["variant"]])):
+            vs = r.get("vs_none", {})
+            print(f"| {r['corner']} | {r['vdd']:g}{'（範囲の外）' if r['vdd'] > 3.47 else ''} | {NAME.get(r['variant'], '−40 °C の抵抗（高い側 × 0.78）')} | {r['t_sb_off_ms']:.3f} | {r['sb_end_mv']:.0f} | "
+                  f"{r['i_gp_ua']:.2f}" + (f"、{vs['i_gp_ua']:.3f} 倍" if vs else "") + f" | {r['vbn_afe_mv']:.1f}" + (f"、{vs['vbn_afe_mv']:.4f} 倍" if vs else "")
+                  + f" | {r['t_vbn_1pct_ms']:.3f} | {r['iavdd_ma']:.2f} |")
+        q = [r for r in tr if r["vdd"] < 3.47]
+        print(f"\nまとめ（3.465 V の {len(q)} 本）：終わりの SB の最大は "
+              + "、".join(f"{NAME.get(b, '−40 °C の抵抗')} {max(r['sb_end_mv'] for r in q if r['variant'] == b):.0f} mV" for b in ("none", "nominal", "cold", "high") if any(r["variant"] == b for r in q))
+              + f"。基準の電流が流れなかった本数 {sum(1 for r in tr if r['i_gp_ua'] < 5)}")
 
 
 # ---------------------------------------------------------------------------------- temperature
@@ -223,21 +309,29 @@ def qtree():
         print("\n(supply_r_qtree.json がない)")
         return
     print(f"\n静的なしきい値の台（木を入れた網表）：{len(rows)} 本\n")
-    print("| コーナー、温度 | バイアス | DVDD の木 | 容量 | 接地のビア（Ω） | DVDD の電流：平均（µA）、ピーク（mA） | 群での DVDD の最低（V）：最も遠いラッチ、最も近いラッチ、ストローブの駆動 | 次のストローブの前（V） | "
+    print("| コーナー、温度 | バイアス | DVDD の木 | 容量 | 接地のビア（Ω）と接地の持ち上がり | 解法、最大の刻み | DVDD の電流：平均（µA）、ピーク（mA） | 群での DVDD の最低（V）：最も遠いラッチ、最も近いラッチ、ストローブの駆動 | 次のストローブの前（V） | "
           "ずれたしきい値（31 個のうち）、最大（mV） | 泡 | TH の遅れ（ns）：中央、最大 | 基準との差（ns）：中央、範囲 | 取り込み（61.0 ns）に対する最大の割合 |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    BN = {"bench": "台の理想の電源", "none": "ブロック（網なし）", "nominal": "ブロック（標準の網）", "high": "ブロック（高い側の網）"}
     order = {"none": 0, "zero": 1, "nominal": 2, "high": 3, "hot": 4}
-    for r in sorted(rows, key=lambda r: (r["ramp"] is not None, CORNERS.index(r["case"]), r["temp"], ["bench", "none", "nominal", "high"].index(r["bias"]), order[r["tree"]], r["cap"], r.get("avss_r", 0))):
+    for r in sorted(rows, key=lambda r: (r["ramp"] is not None, CORNERS.index(r["case"]), r["temp"], ["bench", "none", "nominal", "high"].index(r["bias"]), order[r["tree"]], r["cap"], r.get("avss_r", 0),
+                                         r.get("solver") or "", r.get("tmax") or "")):
         dl = np.array([np.nan if x is None else x for x in r["delay_s"]], float) * 1e9
         ag = r.get("against")
         vm = r.get("vmin") or {}
         far = min((vm[k] for k in ("u0_latch", "u16_latch") if k in vm), default=None)
         near = min((vm[k] for k in ("u15_latch", "u30_latch") if k in vm), default=None)
-        print(f"| {r['case']}、{r['temp']:g} °C{'（ランプの一部）' if r['ramp'] else ''} | {r['bias']} | {NAME.get(r['tree'], r['tree']) if r['tree'] != 'zero' else '1 万分の 1'} | {'群' if r['cap'] == 'local' else 'ピン'} | {r.get('avss_r') or '—'} | "
+        gnd = "—" if not r.get("avss_r") else f"{r['avss_r']:g}" + ("" if r.get("vgnd_max") is None else f"（平均 {r['vgnd_avg'] * 1e3:.2f} mV、最大 {r['vgnd_max'] * 1e3:.2f} mV）")
+        num = ("sparse" if r.get("solver") == "sparse" else "KLU") + "、" + (r.get("tmax") or "2n").replace("n", " ns")
+        print(f"| {r['case']}、{r['temp']:g} °C{'（ランプの一部）' if r['ramp'] else ''} | {BN[r['bias']]} | {NAME.get(r['tree'], r['tree']) if r['tree'] != 'zero' else '1 万分の 1'} | {'群' if r['cap'] == 'local' else 'ピン'} | {gnd} | {num} | "
               f"{r['idvdd_a'] * 1e6:.1f}、{r['idvdd_pk_a'] * 1e3:.2f} | " + ("—" if far is None else f"{far:.3f}、{near:.3f}、{vm['strobe']:.3f}") + f" | {'—' if r.get('vpre_u0') is None else format(r['vpre_u0'], '.4f')} | "
               + ("基準" if not ag else f"{ag['differing']}、{ag['max_mv']:.2f}") + f" | {r['bubble_strobes']} | {np.nanmedian(dl):.3f}、{np.nanmax(dl):.3f} | "
               + ("—" if not ag or not ag.get("delay_diff_ns") else f"{ag['delay_diff_ns']['median']:+.3f}、{ag['delay_diff_ns']['min']:+.3f}〜{ag['delay_diff_ns']['max']:+.3f}（{ag['same_strobe']} 個）")
               + f" | {r['delay_max_over_capture'] * 100:.1f} % |")
+    allr = json.load(open(os.path.join(RUNS, "supply_r_qtree", "supply_r_qtree.json")))
+    bad = [r for r in allr if not r["ok"]]
+    if bad:
+        print(f"\n最後まで進まなかった実行 {len(bad)} 本：" + "、".join(f"{r['case']}・バイアス {r['bias']}・木 {r['tree']}" + (f"・最大の刻み {r['tmax']}" if r.get("tmax") else "") + f"（{r['error']}、{r['seconds']} 秒）" for r in bad))
 
 
 # ---------------------------------------------------------------------------------- supply pads (B2)
@@ -259,7 +353,7 @@ def pads():
         return q[0] if q else None
     nets = [n for n in ("no networks", "nominal", "high", "hot") if any(o["tags"].get("network") == n and o["tags"].get("source") == "bench" for o in cs)]
     jn = {"no networks": "網なし", "nominal": "標準", "high": "高い側", "hot": "高い側 × 1.2（85 °C のみ）"}
-    print(f"\n文書のトリムでのブロックの電流と、最大のパッドの電流（上限 {lim:.2f} mA）。チップの台（基板の AVDD 3.40 V、AFE_IBIAS 3）と OTA1 の台から。"
+    print(f"\n文書のトリムでのブロックの電流と、最大のパッドの電流（上限 {lim:.2f} mA は、接合温度 125 °C の列の値）。チップの台（基板の AVDD 3.40 V、AFE_IBIAS 3）と OTA1 の台から。"
           "AVDD と AVSS の大きいほうを記す。\n")
     print("| 温度 | コーナー（BLN／BLP の単位） | 網なしのブロックの電流（mA）：AFE、ADC（うち OTA1）、バイアス | "
           + " | ".join(f"{jn[n]}：合計（mA）、最大のパッド（mA、上限に対する割合）" for n in nets) + " |")
@@ -275,7 +369,7 @@ def pads():
             print(f"| {t:g} °C | {c}（{o['tags']['trims'][0]}／{o['tags']['trims'][1]}） | {b['AFE']:.2f}、{b['ADC']:.2f}（{ota:.2f}）、{b['BIAS']:.2f} | "
                   + " | ".join(cell(one(source="bench", corner=c, temp=t, network=n)) for n in nets) + " |")
             over += [(t, c, n) for n in nets if (x := one(source="bench", corner=c, temp=t, network=n)) is not None and big(x) > lim]
-    print(f"\n上限を超える場合：{len(over)} 個（" + "、".join(f"{c} {t:g} °C {jn[n].split('（')[0]}" for t, c, n in over) + "）。")
+    print(f"\n125 °C の列の値（{lim:.2f} mA）を超える場合：{len(over)} 個（" + "、".join(f"{c} {t:g} °C {jn[n].split('（')[0]}" for t, c, n in over) + "）。")
     print("\nリセットの状態（AFE_IBIAS 3、BLN 4 単位、BLP 2 単位。どのコーナーでも同じ設定）での値。起動の台（電源の立ち上がりからの過渡の終わりの値）から。"
           "ADC は、台が置く 4.7 mA の代わりに、上と同じ求め方の値を使う。\n")
     print("| 温度 | コーナー、レギュレータの電圧 | ブロックの電流（mA）：AFE、ADC、バイアス | 合計（mA） | 最大のパッド（mA、上限に対する割合） |")
@@ -304,5 +398,123 @@ def pads():
           f"typical の 27 °C（記録 27.18 mA）に対しては {t85 / 27.18:.3f}、{f27 / 27.18:.3f}、{f85 / 27.18:.3f}。")
 
 
+# ---------------------------------------------------------------------------------- current limits by junction temperature
+def em():
+    """em_limits.py's result: the design manual's limits by junction temperature against the B2 and B6 currents"""
+    p = os.path.join(PEX, "..", "layout", "runs", "audit_fgs_20261209", "em_limits.json")
+    if not os.path.exists(p):
+        print("\n(em_limits.json がない)")
+        return
+    res = json.load(open(p))
+    dt = res["dt_k"]
+    print("\n接合温度ごとの上限（一方向の電流）。85、110、125 °C は設計マニュアルの表の値、ほかはマニュアルの式（110 °C の値から）の値。\n")
+    print("| 接合温度 | Metal1〜Metal4（mA/µm） | ビア 1 個（mA） | 幅 0.38 µm の配線（mA） | パッドのセルの帯 8 本（8 × 2.54 µm。mA） | 110 °C の値に対する倍率 | 出所 |")
+    print("|---|---:|---:|---:|---:|---:|---|")
+    for x in res["limits"]:
+        src = "表" if x["tj"] in (85.0, 110.0, 125.0) else "式（表の範囲の外）" if x["tj"] < 85.0 else "式"
+        print(f"| {x['tj']:g} °C | {x['metal_ma_um']:.2f} | {x['via_ma']:.2f} | {x['wire_038_ma']:.2f} | {x['pad_ma']:.1f} | {x['factor']:.2f} | {src} |")
+    # B2
+    jn = {"no networks": "網なし", "nominal": "標準", "high": "高い側", "hot": "高い側 × 1.2"}
+    pads_ = [q for q in res["pads"] if q["source"] == "bench"]
+    print(f"\n電源のパッドの電流（B2。4.10.8 節の場合、網なし、文書のトリム）と、接合温度での上限。接合温度が 85 °C より低い場合は、85 °C の列の値（42.5 mA）を使う（式で延ばさない）。"
+          f"「+{dt:g} K」は、接合温度を周囲の温度より {dt:g} K 高く置いた場合である。\n")
+    print(f"| 周囲の温度 | コーナー | 最大のパッドの電流（mA） | 125 °C の値（13.61 mA）に対して | 接合温度 = 周囲の温度での上限に対して | 接合温度 = 周囲 + {dt:g} K での上限に対して | 電流が上限と等しくなる接合温度 | 周囲の温度からの余裕 |")
+    print("|---|---|---:|---:|---:|---:|---:|---:|")
+    for t in (27.0, 85.0):
+        for c in CORNERS:
+            q = [x for x in pads_ if x["temp"] == t and x["corner"] == c and x["network"] == "no networks"]
+            if not q:
+                continue
+            x = q[0]
+            print(f"| {t:g} °C | {c} | {x['pad_ma']:.2f} | {x['vs_125'] * 100:.0f} % | {x['tj_ta']['ratio_cap'] * 100:.0f} %（上限 {x['tj_ta']['limit_cap_ma']:.1f} mA） | "
+                  f"{x['tj_dt']['ratio_cap'] * 100:.0f} %（{x['tj_dt']['limit_cap_ma']:.1f} mA） | {x['t_limit_c']:.0f} °C | {x['t_limit_c'] - t:.0f} K |")
+    allp = res["pads"]
+    worst = max(allp, key=lambda x: x["tj_ta"]["ratio_cap"])
+    worstd = max(allp, key=lambda x: x["tj_dt"]["ratio_cap"])
+    low = min(allp, key=lambda x: x["t_limit_c"] - x["temp"])
+    print(f"\n全 {len(allp)} 個の場合（電源の網を入れた場合とリセットの状態を含む）：接合温度 = 周囲の温度での最大は {worst['tj_ta']['ratio_cap'] * 100:.0f} %"
+          f"（{worst['corner']}、{worst['temp']:g} °C、{jn.get(worst['network'], worst['network'])}）、周囲 + {dt:g} K での最大は {worstd['tj_dt']['ratio_cap'] * 100:.0f} %。"
+          f"電流が上限と等しくなる接合温度の最小は {min(x['t_limit_c'] for x in allp):.0f} °C、周囲の温度からの余裕の最小は {low['t_limit_c'] - low['temp']:.0f} K"
+          f"（{low['corner']}、{low['temp']:g} °C、{jn.get(low['network'], low['network'])}）。上限を超える場合は {sum(x['tj_dt']['ratio_cap'] > 1 for x in allp)} 個。")
+    # B6
+    pl = res["places"]
+    names = []
+    for x in pl:
+        if x["place"] not in names:
+            names.append(x["place"])
+    JP = {"OTA1 AVDD / AVSS Via3": "OTA1 の AVDD と AVSS の Via3（1 個）", "OTA1 0.38 um Metal4 wire behind it": "OTA1 の Via3 の先の幅 0.38 µm の Metal4 の配線",
+          "AFE AVDD booster trunk (0.38 um Metal3)": "AFE のブースターの AVDD の幹（幅 0.38 µm の Metal3）", "AFE AVSS booster trunk (0.38 um Metal3)": "AFE のブースターの AVSS の幹（幅 0.38 µm の Metal3）",
+          "AFE PMOS booster row Via2": "AFE の PMOS のブースターの行の Via2（1 個）", "AFE NMOS booster row Via2": "AFE の NMOS のブースターの行の Via2（1 個）",
+          "bias block AVDD Via3 (14 mirror strips)": "バイアスのブロックの AVDD の Via3（14 本の帯）", "bias block 0.38 um Metal4 wire behind it": "バイアスのブロックの AVDD の Via3 の先の幅 0.38 µm の Metal4 の配線",
+          "bias block AVSS Via3 (NT, NA1 diodes)": "バイアスのブロックの AVSS の Via3（NT、NA1 のダイオード）", "bias block AVSS Via3 (ND, BLP, R0)": "バイアスのブロックの AVSS の Via3（ND、BLP、R0）",
+          "quantizer load-ground Via3": "量子化器の負荷の抵抗の接地の Via3（設計値を量子化器のバイアスの電流の比で動かした値）"}
+
+    SHORT = {"OTA1 AVDD / AVSS Via3": "OTA1 の Via3", "OTA1 0.38 um Metal4 wire behind it": "OTA1 の配線", "AFE AVDD booster trunk (0.38 um Metal3)": "AFE の AVDD の幹",
+             "AFE AVSS booster trunk (0.38 um Metal3)": "AFE の AVSS の幹", "AFE PMOS booster row Via2": "PMOS のブースターの行の Via2", "AFE NMOS booster row Via2": "NMOS のブースターの行の Via2",
+             "bias block AVDD Via3 (14 mirror strips)": "バイアスの AVDD の Via3", "bias block 0.38 um Metal4 wire behind it": "バイアスの AVDD の配線",
+             "bias block AVSS Via3 (NT, NA1 diodes)": "バイアスの AVSS の Via3（NT、NA1）", "bias block AVSS Via3 (ND, BLP, R0)": "バイアスの AVSS の Via3（ND、BLP、R0）",
+             "quantizer load-ground Via3": "量子化器の接地の Via3"}
+
+    def get(name, t, net):
+        q = [x for x in pl if x["place"] == name and x["temp"] == t and x["network"] == net]
+        return q[0] if q else None
+    r2 = lambda v, f="{:.2f}": f.format(v[0]) + "〜" + f.format(v[1])  # noqa: E731
+    over = {}
+    for t in (27.0, 85.0):
+        tjd = t + dt
+        print(f"\n1 個のビアと細い配線の箇所（B6）、周囲の温度 {t:g} °C。電流は 5 コーナー（OTA1 は AVDD 3 点）の範囲で、網なし／標準の抵抗の網の順。"
+              f"倍率は上限に対する電流の比（1 を超えると上限を超える）。\n")
+        print(f"| 箇所 | 電流（mA）：網なし／標準 | 125 °C の値に対して（これまでの節の基準）：網なし／標準 | 85 °C の列に対して：網なし／標準 | "
+              f"接合温度 {t:g} °C での上限に対して（{'式' if t < 85 else '表'}）：網なし／標準 | 接合温度 {tjd:g} °C での上限に対して（式）：網なし／標準 | "
+              f"最大の電流が上限と等しくなる接合温度：網なし／標準 |")
+        print("|---|---|---|---|---|---|---|")
+        for n in names:
+            a, b = get(n, t, "none"), get(n, t, "nominal")
+            if a is None:
+                continue
+            two = lambda f: f(a) + ("／" + f(b) if b is not None else "")  # noqa: E731
+            w = 0.38 if a["kind"] == "metal" else 1.0
+            l85 = (2.09 * w) if a["kind"] == "metal" else 0.58
+            print(f"| {JP[n]} | " + two(lambda x: f"{x['i_min_ma']:.2f}〜{x['i_max_ma']:.2f}") + " | " + two(lambda x: r2(x["vs_125"], "{:.1f}")) + " | "
+                  + two(lambda x: f"{x['i_min_ma'] / l85:.2f}〜{x['i_max_ma'] / l85:.2f}") + " | " + two(lambda x: r2(x["tj_ta"]["ratio"])) + " | " + two(lambda x: r2(x["tj_dt"]["ratio"])) + " | "
+                  + two(lambda x: f"{x['t_limit_c'][0]:.0f} °C") + " |")
+            for net, x in (("none", a), ("nominal", b)):
+                if x is not None:
+                    over.setdefault((t, net), []).append((SHORT.get(n, JP[n].split("（")[0]), x["tj_ta"]["ratio"][1], x["tj_dt"]["ratio"][1]))
+    print()
+    for (t, net), v in over.items():
+        o1 = [n for n, a, b in v if a > 1]
+        o2 = [n for n, a, b in v if b > 1 and a <= 1]
+        print(f"- 周囲の温度 {t:g} °C、{'網なし' if net == 'none' else '標準の網'}：接合温度 = 周囲の温度で上限を超える箇所は {len(o1)} か所"
+              + (f"（{'、'.join(o1)}）" if o1 else "") + f"、周囲 + {dt:g} K で加わる箇所は {len(o2)} か所" + (f"（{'、'.join(o2)}）" if o2 else "") + "。")
+    # the cold points and the high networks: one line
+    for t in (-40.0, 0.0):
+        q = [x for x in pl if x["temp"] == t and x["network"] == "none"]
+        if q:
+            m = max(q, key=lambda x: x["vs_cap"][1])
+            print(f"- 周囲の温度 {t:g} °C（網なし）：85 °C の列の値に対する最大は {m['vs_cap'][1]:.1f} 倍（{SHORT[m['place']]}）、式の値に対する最大は "
+                  f"{max(x['tj_ta']['ratio'][1] for x in q):.3f} 倍。")
+    # the values the earlier sections quote, against the limit at each junction temperature
+    sys.path.insert(0, os.path.join(PEX, "..", "chip", "audit_fgs"))
+    import em_limits as EM
+    quoted = (("OTA1 の Via3（設計値、typical、27 °C）", "via", 1.0, 3.33), ("OTA1 の Via3 の先の幅 0.38 µm の配線（同）", "metal", 0.38, 3.33),
+              ("AFE のブースターの AVDD の幹（設計値）", "metal", 0.38, 2.31), ("AFE のブースターの AVSS の幹（設計値）", "metal", 0.38, 2.38),
+              ("AFE のブースターの幹（ブーストの設定が最大）", "metal", 0.38, 6.75), ("バイアスのブロックの AVDD の Via3（typical）", "via", 1.0, 0.784),
+              ("バイアスのブロックの AVSS の Via3（NT、NA1。typical）", "via", 1.0, 0.471), ("量子化器の負荷の抵抗の接地の Via3（設計値）", "via", 1.0, 0.305),
+              ("電源のパッド（typical、27 °C）", "metal", EM.PAD_BARS * EM.PAD_BAR_UM, 10.64), ("電源のパッド（ff、27 °C、文書のトリム）", "metal", EM.PAD_BARS * EM.PAD_BAR_UM, 14.01),
+              ("電源のパッド（typical、85 °C）", "metal", EM.PAD_BARS * EM.PAD_BAR_UM, 13.20), ("電源のパッド（ff、85 °C、文書のトリム）", "metal", EM.PAD_BARS * EM.PAD_BAR_UM, 17.46))
+    tjs = (125.0, 110.0, 85.0, 60.0, 42.0, 27.0)
+    print("\nこれまでの節が記した主な値の、接合温度ごとの上限に対する倍率（電流 ÷ 上限。1 を超えると上限を超える）。125 °C の列が、これまでの節の「LEF の値に対する倍率」である。"
+          "60 °C 以下は式の値（表の範囲の外）。\n")
+    print("| 箇所 | 電流（mA） | " + " | ".join(f"{t:g} °C" + ("（これまでの基準）" if t == 125.0 else "") for t in tjs) + " | 電流が上限と等しくなる接合温度 |")
+    print("|---|---:|" + "---:|" * (len(tjs) + 1))
+    for name, kind, w, i in quoted:
+        print(f"| {name} | {i:.3f} | " + " | ".join(f"{i / (w * EM.limit(kind, t)):.2f}" if i / (w * EM.limit(kind, t)) < 9.95 else f"{i / (w * EM.limit(kind, t)):.1f}" for t in tjs)
+              + f" | {EM.t_limit(i, kind, w):.0f} °C |")
+    m = res["manual"]
+    print(f"\n自己試験の値：式が表の 85 °C と 125 °C の列を再現する差の最大 {m['formula_vs_table_max'] * 100:.1f} %。tech LEF の値は 125 °C の列と"
+          + ("一致。" if res["lef"]["equals_125c_column"] else "一致しない。"))
+
+
 for w in WANT:
-    {"start": start, "startdc": startdc, "temp": temp, "chop": chop, "qtree": qtree, "pads": pads}[w]()
+    {"start": start, "startdc": startdc, "sb": sb, "temp": temp, "chop": chop, "qtree": qtree, "pads": pads, "em": em}[w]()

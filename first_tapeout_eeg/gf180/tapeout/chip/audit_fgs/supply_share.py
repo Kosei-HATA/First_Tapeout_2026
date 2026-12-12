@@ -62,6 +62,7 @@ def evaluate(res, cases):
     out = {}
     for name, c in cases.items():
         o = dict(note=c.get("note", ""), scale=c.get("scale", 1.0), delta_ma=c.get("delta_ma", {}))
+        o["tags"] = {k: v for k, v in c.items() if k not in o}           # what the case's writer attached (corner, temperature, ...)
         for s in ("AVDD", "AVSS"):
             base = res[s]["loads_ma"]
             loads = {b: base[b] * o["scale"] + o["delta_ma"].get(b, 0.0) for b in base}

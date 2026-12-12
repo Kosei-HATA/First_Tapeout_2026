@@ -47,8 +47,9 @@ of the AFE's boosters are chosen with --r as there, so "--bias-r nominal --r non
   report  collects runs/supply_r_bias/*/*/res.json into runs/supply_r_bias/supply_r_bias.json
   summary the report's numbers from that file (runs/supply_r_bias/supply_r_bias_summary.json)
   padcases  the blocks' current changes for chip/audit_fgs/supply_share.py (runs/supply_r_bias/pad_cases.json)
-  padcases85  the same for ff / 85 C with the AFE's and the bias block's ratios taken at 85 C (--out's folder,
-            pad_cases_85.json)
+  padbench  the blocks' currents per corner, temperature and network straight from the benches (--from: the runs
+            folders to read, --start-json: supply_r_start's report for the reset state), for supply_share.py
+            (--out's folder, pad_cases_bench.json)
   selftest  the rewriting on a small netlist: the pieces, their nodes and multipliers, the probes; a netlist whose
           finger count differs from the layout's must be refused; the solved network (numpy) against a hand value.
 
@@ -712,43 +713,80 @@ def pad_cases():
     return 0
 
 
-def pad_cases_85():
-    """pad_cases' ff / 85 C rows with every ratio taken at 85 C (12/12, round 9: pad_cases takes the AFE's and the bias
-    block's ratios at 27 C, the chip bench's only temperature then). Needs, in this --out folder, the AFE chip bench
-    at 85 C (afe --afe-temp 85) and OTA1's bench at 85 C for the same variants; writes pad_cases_85.json."""
-    res = [r for r in report() if r["ok"]]
+def afe_temp_of(r):
+    """the chip bench's temperature of a result row; rows from before --afe-temp have none and ran at 27 C. 0 C is a
+    temperature, not "none" (`r.get("afe_temp") or 27.0` filed the 0 C runs as 27 C; the self-test holds this)."""
+    return 27.0 if r.get("afe_temp") is None else float(r["afe_temp"])
 
-    def one(pred):
-        q = [r for r in res if pred(r)]
-        assert len(q) == 1, len(q)
-        return q[0]
 
-    def afe(v):
-        return one(lambda x: x["job"].startswith("afe_") and x["variant"] == v and x["case"] == "ff" and x["phase"] == "A" and x["trims"] == "map" and x.get("afe_temp") == 85.0
-                   and x["afe_ibias"] == 3 and abs(x["avdd_board"] - 3.4) < 1e-9 and not x.get("swap"))
+def bench_blocks(afe_row, ota_row, afe0, ota0):
+    """The three blocks' supply currents (mA) from the benches, for chip/audit_fgs/supply_share.py's shares.
 
-    def ota(v):
-        return one(lambda x: x["job"].startswith("ota1_") and x["variant"] == v and x["case"] == "ff" and x["phase"] == "A" and x["temp"] == 85.0 and abs(x["avdd"] - 3.3) < 1e-9
-                   and x["r"] == x["bias_r"])
-
+    AFE: the AFE's supply current on the chip bench (iafe). BIAS: the record's bias current (0.95 mA at typical, 27 C)
+    times the ratio of the mirror's output currents (the strips of both AVDD vias) to typical, 27 C, without networks.
+    ADC: OTA1's supply current on its bench plus the rest of the record's ADC current (4.70 mA less OTA1's 3.358 mA at
+    typical, 27 C) times the ratio of the reference current (GP) to typical, 27 C."""
     mir = lambda x: sum(x["ib_" + n] for n in VIA_A) + x["ib_iq"] + x["ib_itst"]  # noqa: E731
-    sc = PAD_SCALE_FF85
-    cases = {"ff 85 C, record scaled": dict(note="the record's block currents scaled to the recorded ff / 85 C total", scale=sc, delta_ma={})}
-    a0, o0 = afe("cnone"), ota("cnone")
-    for v, name in (("cds_nominal", "nominal resistance, bulks on the local taps"), ("cds_high_gbulk", "high resistance, bulks at the pads' level"),
-                    ("cds_hot_gbulk", "hot resistance (high x 1.2), bulks at the pads' level")):
-        if not any(x["variant"] == v and x["job"].startswith("afe_") for x in res) or not any(x["variant"] == v and x["job"].startswith("ota1_") for x in res):
-            print("   no runs yet:", v)
-            continue
-        a1, o1 = afe(v), ota(v)
-        d = dict(AFE=PAD_LOADS_MA["AFE"] * sc * (a1["iafe"] / a0["iafe"] - 1), ADC=(o1["idd"] - o0["idd"]) * 1e3, BIAS=PAD_LOADS_MA["BIAS"] * sc * (mir(a1) / mir(a0) - 1))
-        cases[f"ff 85 C (ratios at 85 C), {name}"] = dict(note=f"AFE x {a1['iafe'] / a0['iafe']:.4f} (85 C), OTA1 {o0['idd'] * 1e3:.3f} -> {o1['idd'] * 1e3:.3f} mA, bias mirror x {mir(a1) / mir(a0):.4f} (85 C)",
-                                                          scale=sc, delta_ma={k: round(x, 5) for k, x in d.items()})
-    f = os.path.join(OUT, "pad_cases_85.json")
+    rest = PAD_LOADS_MA["ADC"] - ota0["idd"] * 1e3
+    return dict(AFE=afe_row["iafe"] * 1e3, ADC=ota_row["idd"] * 1e3 + rest * afe_row["ib_gp"] / afe0["ib_gp"], BIAS=PAD_LOADS_MA["BIAS"] * mir(afe_row) / mir(afe0))
+
+
+def pad_cases_bench(folders, start_json=None):
+    """The block currents per corner, temperature and network straight from the benches (12/12, round 9), as cases for
+    chip/audit_fgs/supply_share.py (scale 1 and the difference to the record's block currents).
+
+    pad_cases (round 8) scaled the record's typical block currents (27.18 mA) as a whole by 33 / 27.18 and called the
+    result "ff, 85 C". The 33 mA is the floorplan document's "about 11 mA per pad at 85 C or at ff": either one, not
+    both. The chip bench at 85 C (afe --afe-temp 85, round 9) and the OTA1 bench give the blocks' currents for each
+    corner and temperature directly, at the documented trims of the corner (supply_r.TRIM_MAP: ff and sf 8 units of
+    BLN). folders: runs/<name>/supply_r_bias.json files to read (the rows are merged). With start_json (supply_r_start's
+    report) the chip in its reset state (AFE_IBIAS 3, 4 / 2 units at every corner) is added from the power-on bench:
+    its AVDD current holds the ADC as a fixed 4.7 mA, which is replaced by the corner's ADC current as above; the bias
+    block's part is the record times the reference current's ratio. Writes pad_cases_bench.json into --out's folder."""
+    rows = {}
+    for f in folders:
+        for r in json.load(open(os.path.join(HERE, "runs", f, "supply_r_bias.json"))):
+            if r["ok"] and r.get("bias_state", "chip") == "chip" and r["case"] in S.TRIM_MAP and not r.get("swap") and r.get("bias_sides") in ("ds", "none") and r["r"] == r["bias_r"]:
+                if r["job"].startswith("afe_") and r["trims"] == "map" and r["afe_ibias"] == 3 and r["phase"] == "A" and abs(r["avdd_board"] - 3.4) < 1e-9:
+                    rows[("afe", r["case"], afe_temp_of(r), r["variant"])] = r
+                if r["job"].startswith("ota1_") and r["phase"] == "A" and abs(r["avdd"] - 3.3) < 1e-9:
+                    rows[("ota1", r["case"], r["temp"], r["variant"])] = r
+    a0, o0 = rows[("afe", "typical", 27.0, "cnone")], rows[("ota1", "typical", 27.0, "cnone")]
+    cases, missing = {}, []
+    for temp in (-40.0, 0.0, 27.0, 85.0):
+        for c in ("typical", "ss", "ff", "fs", "sf"):
+            for v, name in (("cnone", "no networks"), ("cds_nominal", "nominal"), ("cds_high_gbulk", "high"), ("cds_hot_gbulk", "hot")):
+                a, o = rows.get(("afe", c, temp, v)), rows.get(("ota1", c, temp, v))
+                if a is None or o is None:
+                    if v != "cds_hot_gbulk" or temp == 85.0:
+                        missing.append((c, temp, v, "afe" if a is None else "ota1"))
+                    continue
+                blk = bench_blocks(a, o, a0, o0)
+                cases[f"bench, {c}, {temp:g} C, trims {a['bln_units']}/{a['blp_units']}, {name}"] = dict(
+                    note=f"chip bench (documented trims, board AVDD 3.40 V) and OTA1 bench: AFE {blk['AFE']:.3f}, ADC {blk['ADC']:.3f} (OTA1 {o['idd'] * 1e3:.3f}), bias {blk['BIAS']:.3f} mA; reference {a['ib_gp'] * 1e6:.2f} uA",
+                    scale=1.0, delta_ma={k: round(blk[k] - PAD_LOADS_MA[k], 5) for k in blk}, corner=c, temp=temp, network=name, trims=[a["bln_units"], a["blp_units"]], source="bench")
+    if start_json:
+        st = [r for r in json.load(open(start_json)) if r["done"] and r["variant"] == "none" and abs(r["tramp"] - 1e-3) < 1e-12]
+        gp0 = next(r for r in st if r["corner"] == "typical" and r["vdd"] == 3.3 and r["temp"] == 27.0)["i_gp_ua"]
+        for r in sorted(st, key=lambda r: (r["temp"], r["corner"], r["vdd"])):
+            o = rows.get(("ota1", r["corner"], r["temp"], "cnone"))
+            if o is None:
+                missing.append((r["corner"], r["temp"], "cnone", "ota1 (reset state)"))
+                continue
+            k = r["i_gp_ua"] / gp0
+            bias = PAD_LOADS_MA["BIAS"] * k
+            adc = o["idd"] * 1e3 + (PAD_LOADS_MA["ADC"] - o0["idd"] * 1e3) * k
+            blk = dict(AFE=r["iavdd_ma"] - 4.7 - bias, ADC=adc, BIAS=bias)
+            cases[f"reset state, {r['corner']}, {r['temp']:g} C, regulators {r['vdd']:g} V"] = dict(
+                note=f"power-on bench (AFE_IBIAS 3, trims 4/2): AVDD current {r['iavdd_ma']:.3f} mA with the ADC as 4.7 mA; ADC here {adc:.3f} (OTA1 bench {o['idd'] * 1e3:.3f}), bias {bias:.3f} mA; reference {r['i_gp_ua']:.2f} uA",
+                scale=1.0, delta_ma={k_: round(blk[k_] - PAD_LOADS_MA[k_], 5) for k_ in blk}, corner=r["corner"], temp=r["temp"], network="no networks", trims=[4, 2], vdd=r["vdd"], source="power-on")
+    f = os.path.join(OUT, "pad_cases_bench.json")
     json.dump(cases, open(f, "w"), indent=1)
     for k, v in cases.items():
-        print(f"{k}: scale {v['scale']:.4f}, changes (mA) {v['delta_ma']}  [{v['note']}]")
-    print("wrote", f)
+        print(f"{k}: changes (mA) {v['delta_ma']}  [{v['note']}]")
+    for m in missing:
+        print("   no run:", m)
+    print("wrote", f, len(cases), "cases")
     return 0
 
 
@@ -884,13 +922,24 @@ X23 Y A VSS VSS nfet_03v3 w=1u l=0.28u
     okv &= all(parse_variant(x) is None for x in ("nets", "cds_none", "cnone_gbulk", "xnominal", "cds_nominalx", "loop_nominal"))
     print("variant names read back:", "ok" if okv else "FAILED")
     good = good and okv
+    # padbench: the reference case gives the record's ADC and bias currents back; a block's current follows its
+    # bench's row; a run at 0 C keeps its temperature
+    mk = lambda k, gp=30e-6: dict({"ib_" + n: k * 1e-5 for n in VIA_A}, ib_iq=k * 3e-5, ib_itst=0.0, ib_gp=gp * k, iafe=k * 0.021)  # noqa: E731
+    a0, o0 = mk(1.0), dict(idd=3.358e-3)
+    b0 = bench_blocks(a0, o0, a0, o0)
+    b1 = bench_blocks(mk(1.5), dict(idd=5.0e-3), a0, o0)
+    okp = abs(b0["ADC"] - PAD_LOADS_MA["ADC"]) < 1e-9 and abs(b0["BIAS"] - PAD_LOADS_MA["BIAS"]) < 1e-9 and abs(b0["AFE"] - 21.0) < 1e-9
+    okp &= abs(b1["AFE"] - 31.5) < 1e-9 and abs(b1["BIAS"] - 1.5 * PAD_LOADS_MA["BIAS"]) < 1e-9 and abs(b1["ADC"] - (5.0 + 1.5 * (PAD_LOADS_MA["ADC"] - 3.358))) < 1e-9
+    okp &= afe_temp_of(dict(afe_temp=0.0)) == 0.0 and afe_temp_of(dict()) == 27.0 and afe_temp_of(dict(afe_temp=None)) == 27.0 and afe_temp_of(dict(afe_temp=-40)) == -40.0
+    print("padbench: reference case, scaling and the 0 C key:", "ok" if okp else "FAILED")
+    good = good and okp
     print("SELFTEST", "ok" if good else "FAILED")
     return 0 if good else 1
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["ota1", "afe", "static", "loop", "report", "summary", "padcases", "padcases85", "selftest"])
+    ap.add_argument("cmd", choices=["ota1", "afe", "static", "loop", "report", "summary", "padcases", "padbench", "selftest"])
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--analyze", action="store_true")
     ap.add_argument("--bias-r", nargs="+", default=["none", "zero", "nominal", "high"], choices=["none", "zero", "nominal", "high", "hot"])
@@ -900,6 +949,8 @@ def main():
     ap.add_argument("--temp", nargs="+", type=float, default=[27.0])
     ap.add_argument("--avdd", nargs="+", type=float, default=[3.3])
     ap.add_argument("--bulk", nargs="+", default=["local"], choices=["local", "global"])
+    ap.add_argument("--from", dest="frm", nargs="+", default=["supply_r_bias"], help="padbench: runs folders whose supply_r_bias.json are read")
+    ap.add_argument("--start-json", default=None, help="padbench: supply_r_start.json (the power-on bench, for the reset state)")
     ap.add_argument("--trims", nargs="+", default=["map"], choices=list(S.TRIMS))
     ap.add_argument("--afe-avdd", nargs="+", type=float, default=[3.40])
     ap.add_argument("--state", default="chip", choices=["chip", "bench", "chipmax"])
@@ -925,8 +976,8 @@ def main():
     if a.cmd == "report":
         report()
         return 0
-    if a.cmd == "padcases85":
-        return pad_cases_85()
+    if a.cmd == "padbench":
+        return pad_cases_bench(a.frm, a.start_json)
     if a.cmd == "padcases":
         return pad_cases()
     if a.cmd == "summary":

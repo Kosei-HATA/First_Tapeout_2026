@@ -3,7 +3,7 @@
 copied by hand.
 
 usage: gf180/tools/venv310/bin/python gf180/tapeout/pex/supply_r_round9_tables.py gf180/tapeout/pex [section ...]
-       sections: start startdc temp chop qtree (default: all)
+       sections: start startdc temp chop qtree pads (default: all)
 """
 import json
 import os
@@ -12,7 +12,7 @@ import sys
 import numpy as np
 
 PEX = sys.argv[1]
-WANT = sys.argv[2:] or ["start", "startdc", "temp", "chop", "qtree"]
+WANT = sys.argv[2:] or ["start", "startdc", "temp", "chop", "qtree", "pads"]
 RUNS = os.path.join(PEX, "runs")
 CORNERS = ("typical", "ss", "ff", "fs", "sf")
 V3 = (("none", "none", "local"), ("nominal", "nominal", "local"), ("high", "high", "global"))      # bias networks, OTA1 / trunk networks, bulks
@@ -182,14 +182,23 @@ def chop():
     if not res:
         print("\n(supply_r_chop_corner に結果がない)")
         return
-    print(f"\nチョッパを動かした AFE の過渡（診断の台、コーナーごとのチップの台のバイアス、27 °C）：{len(res)} 本\n")
-    print("| コーナー | 幹の抵抗、バイアス | 長さ（ms） | VBN／VBCM（V） | 利得 | 落ち着いた後の方形波の振幅（mV） | 二つの位相の保持の値（mV） | 平均（mV） | ブランキングの外のリップル（mV p-p） | AFE の電流（mA） |")
-    print("|---|---|---|---|---|---|---|---|---|---|")
-    for n, r in sorted(res.items(), key=lambda x: (CORNERS.index(x[1].get("corner", "typical")), x[1]["r"] != "none", x[1]["r"], x[1].get("tstop", 0))):
-        e = r.get("end") or {}
-        print(f"| {r.get('corner', 'typical')} | {NAME.get(r['r'], r['r'])}、{r['bias']} | {r.get('tstop', 0) * 1e3:g} | {r.get('vbn', float('nan')):.4f}／{r.get('vbcm', float('nan')):.4f} | {r.get('gain', float('nan')):.2f} | "
-              f"{e.get('square', float('nan')) * 1e3:+.3f} | {e.get('phase_a', float('nan')) * 1e3:+.3f}／{e.get('phase_b', float('nan')) * 1e3:+.3f} | {e.get('mean', float('nan')) * 1e3:+.4f} | "
-              f"{r.get('pp_all', float('nan')) * 1e3:.2f} | {r.get('idd', float('nan')) * 1e3:.2f} |")
+    long = {n: r for n, r in res.items() if r.get("tstop", 0) > 1e-3 and "end" in r}
+    print(f"\nチョッパを動かした AFE の過渡（診断の台、コーナーごとのチップの台のバイアス、27 °C、1.5 ms）：{len(long)} 本\n")
+    print("| コーナー | 幹の抵抗とバイアスの網 | VBN／VBCM／AFE の電源（V） | BLN／BLP（µA） | 落ち着いた後の方形波の振幅（mV） | 網なしとの差（mV） | 二つの位相の保持の値（mV） | 出力の平均（mV） | "
+          "ブランキングの外のリップル（mV p-p） | 網なしとの差（mV） | AFE の電流（mA） |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|")
+    base = {r.get("corner", "typical"): r for r in long.values() if r["r"] == "none"}
+    for n, r in sorted(long.items(), key=lambda x: (CORNERS.index(x[1].get("corner", "typical")), ["none", "zero", "nominal", "high"].index(x[1]["r"]))):
+        e, c = r["end"], r.get("corner", "typical")
+        b = base.get(c) if r["r"] != "none" else None
+        print(f"| {c} | {NAME.get(r['r'], r['r'])} | {r['vbn']:.4f}／{r['vbcm']:.4f}／{r['vdd']:.4f} | {r['bln_ua']:.2f}／{r['blp_ua']:.2f} | {e['square'] * 1e3:+.4f} | "
+              + ("—" if b is None else f"{(e['square'] - b['end']['square']) * 1e3:+.4f}") + f" | {e['phase_a'] * 1e3:+.4f}／{e['phase_b'] * 1e3:+.4f} | {e['mean'] * 1e3:+.4f} | {r['pp_all'] * 1e3:.3f} | "
+              + ("—" if b is None else f"{(r['pp_all'] - b['pp_all']) * 1e3:+.3f}") + f" | {r['idd_ma']:.3f} |")
+    short = {n: r for n, r in res.items() if n not in long}
+    if short:
+        print("\n点検（200 µs の実行。抵抗を 1 万分の 1 にした網と、網なし）\n")
+        for n, r in sorted(short.items()):
+            print(f"- {r.get('corner', 'typical')}、{NAME.get(r['r'], '1 万分の 1' if r['r'] == 'zero' else r['r'])}：平均 {r['mean'] * 1e3:+.5f} mV、方形波 {r['square'] * 1e3:+.5f} mV、リップル {r['pp'] * 1e3:.4f} mV p-p、AFE の電流 {r['idd_ma']:.4f} mA")
 
 
 # ---------------------------------------------------------------------------------- quantizer
@@ -231,5 +240,69 @@ def qtree():
               + f" | {r['delay_max_over_capture'] * 100:.1f} % |")
 
 
+# ---------------------------------------------------------------------------------- supply pads (B2)
+def pads():
+    """supply_share.py's result for supply_r_bias.py padbench's cases (the blocks' currents straight from the benches)"""
+    p = os.path.join(PEX, "..", "layout", "runs", "audit_fgs_20261209", "supply_share_bench.json")
+    if not os.path.exists(p):
+        print("\n(supply_share_bench.json がない)")
+        return
+    res = json.load(open(p))
+    lim = res["pad_limit_ma"]
+    cs = list(res["cases"].values())
+    big = lambda o: max(o["AVDD"]["max_pad_ma"], o["AVSS"]["max_pad_ma"])  # noqa: E731
+    cell = lambda o: "—" if o is None else f"{o['AVDD']['total_ma']:.2f}、{big(o):.2f}（{big(o) / lim * 100:.0f} %）"  # noqa: E731
+
+    def one(**kw):
+        q = [o for o in cs if all(o["tags"].get(k) == v for k, v in kw.items())]
+        assert len(q) <= 1, kw
+        return q[0] if q else None
+    nets = [n for n in ("no networks", "nominal", "high", "hot") if any(o["tags"].get("network") == n and o["tags"].get("source") == "bench" for o in cs)]
+    jn = {"no networks": "網なし", "nominal": "標準", "high": "高い側", "hot": "高い側 × 1.2（85 °C のみ）"}
+    print(f"\n文書のトリムでのブロックの電流と、最大のパッドの電流（上限 {lim:.2f} mA）。チップの台（基板の AVDD 3.40 V、AFE_IBIAS 3）と OTA1 の台から。"
+          "AVDD と AVSS の大きいほうを記す。\n")
+    print("| 温度 | コーナー（BLN／BLP の単位） | 網なしのブロックの電流（mA）：AFE、ADC（うち OTA1）、バイアス | "
+          + " | ".join(f"{jn[n]}：合計（mA）、最大のパッド（mA、上限に対する割合）" for n in nets) + " |")
+    print("|---|---|---|" + "---|" * len(nets))
+    over = []
+    for t in (-40.0, 0.0, 27.0, 85.0):
+        for c in CORNERS:
+            o = one(source="bench", corner=c, temp=t, network="no networks")
+            if o is None:
+                continue
+            b = o["AVDD"]["block_ma"]
+            ota = float(o["note"].split("(OTA1 ")[1].split(")")[0])
+            print(f"| {t:g} °C | {c}（{o['tags']['trims'][0]}／{o['tags']['trims'][1]}） | {b['AFE']:.2f}、{b['ADC']:.2f}（{ota:.2f}）、{b['BIAS']:.2f} | "
+                  + " | ".join(cell(one(source="bench", corner=c, temp=t, network=n)) for n in nets) + " |")
+            over += [(t, c, n) for n in nets if (x := one(source="bench", corner=c, temp=t, network=n)) is not None and big(x) > lim]
+    print(f"\n上限を超える場合：{len(over)} 個（" + "、".join(f"{c} {t:g} °C {jn[n].split('（')[0]}" for t, c, n in over) + "）。")
+    print("\nリセットの状態（AFE_IBIAS 3、BLN 4 単位、BLP 2 単位。どのコーナーでも同じ設定）での値。起動の台（電源の立ち上がりからの過渡の終わりの値）から。"
+          "ADC は、台が置く 4.7 mA の代わりに、上と同じ求め方の値を使う。\n")
+    print("| 温度 | コーナー、レギュレータの電圧 | ブロックの電流（mA）：AFE、ADC、バイアス | 合計（mA） | 最大のパッド（mA、上限に対する割合） |")
+    print("|---|---|---|---|---|")
+    for o in sorted((o for o in cs if o["tags"].get("source") == "power-on"), key=lambda o: (o["tags"]["temp"], CORNERS.index(o["tags"]["corner"]), o["tags"]["vdd"])):
+        t, b = o["tags"], o["AVDD"]["block_ma"]
+        if t["temp"] == 27.0 and t["vdd"] != (3.465 if t["corner"] == "ff" else 3.3):
+            continue                                                   # 27 C: one row per corner (the regulator voltage moves the total by 0.5 % or less)
+        print(f"| {t['temp']:g} °C | {t['corner']}、{t['vdd']:.3f} V | {b['AFE']:.2f}、{b['ADC']:.2f}、{b['BIAS']:.2f} | {o['AVDD']['total_ma']:.2f} | {big(o):.2f}（{big(o) / lim * 100:.0f} %） |")
+    # the pads one by one for the three cases the text quotes
+    print("\nパッドごとの電流（mA）。\n")
+    print("| 場合 | AVDD analog[0]／[12]／[7] | AVSS analog[13]／[1]／[6] |")
+    print("|---|---|---|")
+    for lab, kw in (("typical、27 °C、網なし", dict(source="bench", corner="typical", temp=27.0, network="no networks")),
+                    ("ff、27 °C、網なし（BLN 8 単位）", dict(source="bench", corner="ff", temp=27.0, network="no networks")),
+                    ("typical、85 °C、網なし", dict(source="bench", corner="typical", temp=85.0, network="no networks")),
+                    ("ff、85 °C、網なし（BLN 8 単位）", dict(source="bench", corner="ff", temp=85.0, network="no networks"))):
+        o = one(**kw)
+        if o is not None:
+            print(f"| {lab} | " + "／".join(f"{o['AVDD']['pad_ma'][g]:.2f}" for g in ("analog[0]", "analog[12]", "analog[7]")) + " | "
+                  + "／".join(f"{o['AVSS']['pad_ma'][g]:.2f}" for g in ("analog[13]", "analog[1]", "analog[6]")) + " |")
+    # what the earlier sections' "ff, 85 C" column becomes: the record's total against the benches' totals
+    rec = 33.0
+    f27, f85, t85 = (one(source="bench", corner=c, temp=t, network="no networks")["AVDD"]["total_ma"] for c, t in (("ff", 27.0), ("ff", 85.0), ("typical", 85.0)))
+    print(f"\n記録の合計 {rec:.1f} mA に対する台の合計の比：typical の 85 °C {t85 / rec:.3f}、ff の 27 °C {f27 / rec:.3f}、ff の 85 °C {f85 / rec:.3f}。"
+          f"typical の 27 °C（記録 27.18 mA）に対しては {t85 / 27.18:.3f}、{f27 / 27.18:.3f}、{f85 / 27.18:.3f}。")
+
+
 for w in WANT:
-    {"start": start, "startdc": startdc, "temp": temp, "chop": chop, "qtree": qtree}[w]()
+    {"start": start, "startdc": startdc, "temp": temp, "chop": chop, "qtree": qtree, "pads": pads}[w]()
